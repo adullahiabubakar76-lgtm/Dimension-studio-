@@ -1,0 +1,6 @@
+{
+  "name": "Dimension Studio",
+  "description": "Automatic multi-dimension image resizer, smart focal cropper, Gemini aspect-ratio image generator, and Frame Master arcade puzzle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

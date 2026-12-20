@@ -1,0 +1,391 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Entity Validation Blueprints
+    function isValidUser(data, uid) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'referralCode',
+        'referredByCode',
+        'referredByUid',
+        'welcomeBonusCredits',
+        'creditsBalance',
+        'totalEarnedCredits',
+        'referralCount',
+        'lastClaimedReferralId',
+        'lastRedemptionId',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'referralCode',
+        'referredByCode',
+        'referredByUid',
+        'welcomeBonusCredits',
+        'creditsBalance',
+        'totalEarnedCredits',
+        'referralCount',
+        'lastClaimedReferralId',
+        'lastRedemptionId',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid == uid
+      && isValidId(data.uid)
+      && data.displayName is string
+      && data.displayName.size() >= 1
+      && data.displayName.size() <= 80
+      && data.email is string
+      && data.email.size() >= 3
+      && data.email.size() <= 160
+      && isValidCode(data.referralCode)
+      && data.referredByCode is string
+      && data.referredByCode.size() <= 16
+      && (data.referredByCode == '' || isValidCode(data.referredByCode))
+      && data.referredByUid is string
+      && data.referredByUid.size() <= 128
+      && (data.referredByUid == '' || isValidId(data.referredByUid))
+      && data.welcomeBonusCredits is int
+      && (data.welcomeBonusCredits == 0 || data.welcomeBonusCredits == 15)
+      && data.creditsBalance is int
+      && data.creditsBalance >= 0
+      && data.creditsBalance <= 1000000
+      && data.totalEarnedCredits is int
+      && data.totalEarnedCredits >= 0
+      && data.totalEarnedCredits <= 1000000
+      && data.referralCount is int
+      && data.referralCount >= 0
+      && data.referralCount <= 100000
+      && data.lastClaimedReferralId is string
+      && data.lastClaimedReferralId.size() <= 128
+      && (data.lastClaimedReferralId == '' || isValidId(data.lastClaimedReferralId))
+      && data.lastRedemptionId is string
+      && data.lastRedemptionId.size() <= 128
+      && (data.lastRedemptionId == '' || isValidId(data.lastRedemptionId))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'ownerUid', 'ownerLabel', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'ownerLabel', 'createdAt'])
+        && data.code is string
+        && data.code == code
+        && isValidCode(data.code)
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerLabel is string
+        && data.ownerLabel.size() >= 1
+        && data.ownerLabel.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferral(data, referredUid) {
+      return data.keys().hasAll([
+        'id',
+        'referrerUid',
+        'referredUid',
+        'referredName',
+        'code',
+        'status',
+        'rewardCredits',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'referrerUid',
+        'referredUid',
+        'referredName',
+        'code',
+        'status',
+        'rewardCredits',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.id is string
+      && data.id == referredUid
+      && isValidId(data.id)
+      && data.referrerUid is string
+      && isValidId(data.referrerUid)
+      && data.referredUid is string
+      && data.referredUid == referredUid
+      && isValidId(data.referredUid)
+      && data.referredName is string
+      && data.referredName.size() >= 1
+      && data.referredName.size() <= 80
+      && isValidCode(data.code)
+      && data.status in ['qualified', 'rewarded']
+      && data.rewardCredits is int
+      && data.rewardCredits == 25
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditRedemption(data, redemptionId) {
+      return data.keys().hasAll([
+        'id',
+        'uid',
+        'perkId',
+        'perkTitle',
+        'creditsSpent',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'uid',
+        'perkId',
+        'perkTitle',
+        'creditsSpent',
+        'createdAt'
+      ])
+      && data.id is string
+      && data.id == redemptionId
+      && isValidId(data.id)
+      && data.uid is string
+      && isValidId(data.uid)
+      && data.perkId in ['batch-pro-pass', 'html-link-pack', 'ai-4k-studio-pack']
+      && data.perkTitle is string
+      && data.perkTitle.size() >= 3
+      && data.perkTitle.size() <= 80
+      && data.creditsSpent is int
+      && (
+        (data.perkId == 'batch-pro-pass' && data.creditsSpent == 25) ||
+        (data.perkId == 'html-link-pack' && data.creditsSpent == 50) ||
+        (data.perkId == 'ai-4k-studio-pack' && data.creditsSpent == 75)
+      )
+      && data.createdAt is timestamp;
+    }
+
+    // Collection 1: /users/{uid} (PII Isolated - Owner Only)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming(), uid)
+        && incoming().referralCount == 0
+        && incoming().lastClaimedReferralId == ''
+        && incoming().lastRedemptionId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/referralCodes/$(incoming().referralCode))
+        && (
+          (
+            incoming().referredByUid == ''
+            && incoming().referredByCode == ''
+            && incoming().welcomeBonusCredits == 0
+            && incoming().creditsBalance == 0
+            && incoming().totalEarnedCredits == 0
+          ) || (
+            incoming().referredByUid != ''
+            && incoming().referredByUid != uid
+            && incoming().referredByCode != ''
+            && incoming().referredByCode != incoming().referralCode
+            && incoming().welcomeBonusCredits == 15
+            && incoming().creditsBalance == 15
+            && incoming().totalEarnedCredits == 15
+            && existsAfter(/databases/$(database)/documents/referrals/$(uid))
+            && getAfter(/databases/$(database)/documents/referrals/$(uid)).data.referrerUid == incoming().referredByUid
+            && getAfter(/databases/$(database)/documents/referrals/$(uid)).data.code == incoming().referredByCode
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().referralCode == existing().referralCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display name
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ) ||
+          // Action 2: Apply single referral code post-signup (only if unreferred)
+          (
+            existing().referredByUid == ''
+            && existing().referredByCode == ''
+            && existing().welcomeBonusCredits == 0
+            && incoming().referredByUid != ''
+            && incoming().referredByUid != uid
+            && incoming().referredByCode != ''
+            && incoming().referredByCode != existing().referralCode
+            && incoming().welcomeBonusCredits == 15
+            && incoming().creditsBalance == existing().creditsBalance + 15
+            && incoming().totalEarnedCredits == existing().totalEarnedCredits + 15
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'referredByCode',
+              'referredByUid',
+              'welcomeBonusCredits',
+              'creditsBalance',
+              'totalEarnedCredits',
+              'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/referrals/$(uid))
+            && getAfter(/databases/$(database)/documents/referrals/$(uid)).data.referrerUid == incoming().referredByUid
+            && getAfter(/databases/$(database)/documents/referrals/$(uid)).data.code == incoming().referredByCode
+          ) ||
+          // Action 3: Claim a qualified referral reward (+25 credits) atomically
+          (
+            isValidId(incoming().lastClaimedReferralId)
+            && incoming().creditsBalance == existing().creditsBalance + 25
+            && incoming().totalEarnedCredits == existing().totalEarnedCredits + 25
+            && incoming().referralCount == existing().referralCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'creditsBalance',
+              'totalEarnedCredits',
+              'referralCount',
+              'lastClaimedReferralId',
+              'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/referrals/$(incoming().lastClaimedReferralId))
+            && get(/databases/$(database)/documents/referrals/$(incoming().lastClaimedReferralId)).data.referrerUid == uid
+            && get(/databases/$(database)/documents/referrals/$(incoming().lastClaimedReferralId)).data.status == 'qualified'
+            && getAfter(/databases/$(database)/documents/referrals/$(incoming().lastClaimedReferralId)).data.status == 'rewarded'
+          ) ||
+          // Action 4: Redeem earned credits for a Studio Perk atomically
+          (
+            isValidId(incoming().lastRedemptionId)
+            && incoming().creditsBalance < existing().creditsBalance
+            && incoming().creditsBalance >= 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'creditsBalance',
+              'lastRedemptionId',
+              'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/creditRedemptions/$(incoming().lastRedemptionId))
+            && getAfter(/databases/$(database)/documents/creditRedemptions/$(incoming().lastRedemptionId)).data.uid == uid
+            && getAfter(/databases/$(database)/documents/creditRedemptions/$(incoming().lastRedemptionId)).data.creditsSpent == (existing().creditsBalance - incoming().creditsBalance)
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Collection 2: /referralCodes/{code} (Public non-PII lookup by exact code)
+    match /referralCodes/{code} {
+      allow get: if isSignedIn() && isValidCode(code);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidCode(code)
+        && isValidReferralCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update, delete: if false;
+    }
+
+    // Collection 3: /referrals/{referredUid} (1-per-user attribution ledger)
+    match /referrals/{referredUid} {
+      allow get: if isSignedIn()
+        && isValidId(referredUid)
+        && (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid);
+
+      allow list: if isSignedIn() && existing().referrerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(referredUid)
+        && isValidReferral(incoming(), referredUid)
+        && incoming().referredUid == request.auth.uid
+        && incoming().referrerUid != request.auth.uid
+        && incoming().status == 'qualified'
+        && incoming().rewardCredits == 25
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/referralCodes/$(incoming().code))
+        && get(/databases/$(database)/documents/referralCodes/$(incoming().code)).data.ownerUid == incoming().referrerUid
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(referredUid)
+        && isValidReferral(incoming(), referredUid)
+        && existing().referrerUid == request.auth.uid
+        && existing().status == 'qualified'
+        && incoming().status == 'rewarded'
+        && incoming().id == existing().id
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().referredUid == existing().referredUid
+        && incoming().referredName == existing().referredName
+        && incoming().code == existing().code
+        && incoming().rewardCredits == existing().rewardCredits
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastClaimedReferralId == referredUid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.creditsBalance == (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.creditsBalance + 25);
+
+      allow delete: if false;
+    }
+
+    // Collection 4: /creditRedemptions/{redemptionId}
+    match /creditRedemptions/{redemptionId} {
+      allow get: if isSignedIn()
+        && isValidId(redemptionId)
+        && existing().uid == request.auth.uid;
+
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(redemptionId)
+        && isValidCreditRedemption(incoming(), redemptionId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.creditsBalance >= incoming().creditsSpent
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.creditsBalance == (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.creditsBalance - incoming().creditsSpent)
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastRedemptionId == redemptionId;
+
+      allow update, delete: if false;
+    }
+  }
+}

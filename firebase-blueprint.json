@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Dimension Studio user profile, personal referral code, referral attribution, and studio reward credit balance.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "referralCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "referredByCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16,
+          "pattern": "^([A-Z0-9]{6,16})?$"
+        },
+        "referredByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_-]{1,128})?$"
+        },
+        "welcomeBonusCredits": {
+          "type": "integer"
+        },
+        "creditsBalance": {
+          "type": "integer"
+        },
+        "totalEarnedCredits": {
+          "type": "integer"
+        },
+        "referralCount": {
+          "type": "integer"
+        },
+        "lastClaimedReferralId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_-]{1,128})?$"
+        },
+        "lastRedemptionId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_-]{1,128})?$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "referralCode",
+        "referredByCode",
+        "referredByUid",
+        "welcomeBonusCredits",
+        "creditsBalance",
+        "totalEarnedCredits",
+        "referralCount",
+        "lastClaimedReferralId",
+        "lastRedemptionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralCodeIndex": {
+      "title": "ReferralCodeIndex",
+      "description": "Publicly resolvable referral code lookup mapping a unique uppercase code to its owner UID and non-PII display label.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "ownerUid",
+        "ownerLabel",
+        "createdAt"
+      ]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Immutable attribution record linking one referred user UID (document ID) to their referrer UID and fixed 25-credit reward.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "referrerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "referredUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "referredName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "qualified",
+            "rewarded"
+          ]
+        },
+        "rewardCredits": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "referrerUid",
+        "referredUid",
+        "referredName",
+        "code",
+        "status",
+        "rewardCredits",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CreditRedemption": {
+      "title": "CreditRedemption",
+      "description": "Audit log of earned studio credits redeemed for Studio Perks.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "perkId": {
+          "type": "string",
+          "enum": [
+            "batch-pro-pass",
+            "html-link-pack",
+            "ai-4k-studio-pack"
+          ]
+        },
+        "perkTitle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "creditsSpent": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "perkId",
+        "perkTitle",
+        "creditsSpent",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private authenticated user profile containing PII (email) and referral credit wallet."
+    },
+    "/referralCodes/{code}": {
+      "schema": {
+        "$ref": "#/entities/ReferralCodeIndex"
+      },
+      "description": "Unique referral code directory mapping uppercase codes to referrer UIDs without PII."
+    },
+    "/referrals/{referredUid}": {
+      "schema": {
+        "$ref": "#/entities/ReferralRecord"
+      },
+      "description": "One-per-user referral attribution ledger guaranteeing zero self-referrals and zero duplicate claims."
+    },
+    "/creditRedemptions/{redemptionId}": {
+      "schema": {
+        "$ref": "#/entities/CreditRedemption"
+      },
+      "description": "Ledger of redeemed studio credit rewards per user."
+    }
+  }
+}
