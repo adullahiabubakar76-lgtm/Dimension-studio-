@@ -4,14 +4,18 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
 import {
+  ChevronDown,
   CreditCard,
   Gift,
   IdCard,
   Info,
+  LogOut,
+  MailCheck,
   SlidersHorizontal,
   Upload,
+  UserCircle2,
 } from 'lucide-react';
 import {
   DEFAULT_DIMENSION_TARGETS,
@@ -21,7 +25,7 @@ import {
   StudioUserProfile,
   WorkspaceTab,
 } from './types/studio';
-import { auth, googleProvider } from './firebase';
+import { auth } from './firebase';
 import {
   captureReferralCodeFromUrl,
   ensureUserProfile,
@@ -34,6 +38,7 @@ import { FrameMasterGame } from './components/FrameMasterGame';
 import { AboutView } from './components/AboutView';
 import { ReferEarnView } from './components/ReferEarnView';
 import { PricingView } from './components/PricingView';
+import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
 
 export default function App() {
@@ -50,7 +55,15 @@ export default function App() {
   const [pendingCode, setPendingCode] = useState<string>('');
   const [inviteDismissed, setInviteDismissed] = useState(false);
 
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
+  const [authModalReason, setAuthModalReason] = useState<string | undefined>(undefined);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
   const globalFileInputRef = useRef<HTMLInputElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const uploadedUrlsRef = useRef<string[]>([]);
 
   useEffect(() => {
@@ -65,29 +78,39 @@ export default function App() {
     }
   }, []);
 
-  const loadUserProfile = useCallback(async (user: User) => {
-    setProfileLoading(true);
-    setProfileError(null);
-    try {
-      const currentPending = captureReferralCodeFromUrl();
-      const ensured = await ensureUserProfile(user, currentPending);
-      setProfile(ensured);
-      setPendingCode('');
-    } catch (error) {
-      let msg = 'Could not load your referral profile.';
-      if (error instanceof Error) {
-        try {
-          const parsed = JSON.parse(error.message) as { error?: string };
-          msg = parsed?.error || error.message;
-        } catch {
-          msg = error.message;
-        }
+  const loadUserProfile = useCallback(
+    async (user: User, displayNameOverride?: string) => {
+      if (!user.emailVerified) {
+        setProfile(null);
+        setProfileError(null);
+        setProfileLoading(false);
+        return;
       }
-      setProfileError(msg);
-    } finally {
-      setProfileLoading(false);
-    }
-  }, []);
+
+      setProfileLoading(true);
+      setProfileError(null);
+      try {
+        const currentPending = captureReferralCodeFromUrl();
+        const ensured = await ensureUserProfile(user, currentPending, displayNameOverride);
+        setProfile(ensured);
+        setPendingCode('');
+      } catch (error) {
+        let msg = 'Could not load your referral profile.';
+        if (error instanceof Error) {
+          try {
+            const parsed = JSON.parse(error.message) as { error?: string };
+            msg = parsed?.error || error.message;
+          } catch {
+            msg = error.message;
+          }
+        }
+        setProfileError(msg);
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -100,6 +123,8 @@ export default function App() {
         setProfile(null);
         setProfileError(null);
         setProfileLoading(false);
+        setAccountMenuOpen(false);
+        setVerifyNotice(null);
         return;
       }
 
@@ -112,17 +137,83 @@ export default function App() {
     };
   }, [loadUserProfile]);
 
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [accountMenuOpen]);
+
+  const openAuthModal = useCallback((mode: AuthModalMode = 'login', reason?: string) => {
+    setAuthModalMode(mode);
+    setAuthModalReason(reason);
+    setAuthModalOpen(true);
+    setAccountMenuOpen(false);
+  }, []);
+
+  const handleAuthenticated = useCallback(
+    (user: User, displayNameOverride?: string) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      void loadUserProfile(user, displayNameOverride);
+    },
+    [loadUserProfile]
+  );
+
   const handleRetryProfile = useCallback(async () => {
     if (authUser) {
       await loadUserProfile(authUser);
     }
   }, [authUser, loadUserProfile]);
 
-  const handleSignIn = useCallback(async () => {
-    await signInWithPopup(auth, googleProvider);
+  const handleResendVerification = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setVerifyNotice('Verification email sent. Check your inbox and spam folder.');
+    } catch {
+      setVerifyNotice('Please wait a minute before requesting another verification email.');
+    } finally {
+      setVerifyBusy(false);
+    }
   }, []);
 
+  const handleCheckVerified = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setVerifyBusy(true);
+    setVerifyNotice(null);
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setAuthUser(refreshed);
+      if (refreshed.emailVerified) {
+        await loadUserProfile(refreshed);
+      } else {
+        setVerifyNotice('Still waiting for email verification. Click the link in your inbox first.');
+      }
+    } catch {
+      setVerifyNotice('Could not refresh verification status. Please try again.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [loadUserProfile]);
+
   const handleSignOut = useCallback(async () => {
+    setAccountMenuOpen(false);
     await signOut(auth);
   }, []);
 
@@ -363,20 +454,136 @@ export default function App() {
               </button>
             </nav>
 
-            {/* Zone 3: 1 primary action */}
-            <div className="shrink-0">
+            {/* Zone 3: Auth control + primary Upload action */}
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              {authReady && authUser ? (
+                <div ref={accountMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setAccountMenuOpen((prev) => !prev)}
+                    aria-expanded={accountMenuOpen}
+                    aria-haspopup="menu"
+                    className="px-2.5 sm:px-3 min-h-[40px] text-xs font-medium bg-[#F4F4F5] text-[#18181B] hover:bg-[#E4E4E7] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <UserCircle2 className="w-4 h-4 text-[#2563EB] shrink-0" />
+                    <span className="hidden sm:inline max-w-[110px] truncate">
+                      {(profile?.displayName || authUser.displayName || authUser.email?.split('@')[0] || 'Account').split(' ')[0]}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                  </button>
+
+                  {accountMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-64 bg-white border border-[#E4E4E7] rounded-xl shadow-lg py-2 z-40"
+                    >
+                      <div className="px-4 py-2.5 border-b border-[#F4F4F5]">
+                        <div className="text-xs font-semibold text-[#18181B] truncate">
+                          {profile?.displayName || authUser.displayName || 'Studio Member'}
+                        </div>
+                        <div className="text-[11px] text-[#71717A] truncate">
+                          {authUser.email}
+                        </div>
+                        {profile && (
+                          <div className="mt-1.5 text-[11px] font-mono text-[#2563EB] tabular-nums">
+                            {profile.creditsBalance} credits available
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setActiveTab('refer');
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs text-[#3F3F46] hover:bg-[#FAFAFA] hover:text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <Gift className="w-3.5 h-3.5 text-[#71717A]" />
+                        Refer &amp; Earn Account
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setActiveTab('pricing');
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs text-[#3F3F46] hover:bg-[#FAFAFA] hover:text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <CreditCard className="w-3.5 h-3.5 text-[#71717A]" />
+                        Plans &amp; Credit Packs
+                      </button>
+                      <div className="my-1 border-t border-[#F4F4F5]" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleSignOut()}
+                        className="w-full px-4 py-2.5 text-left text-xs text-[#991B1B] hover:bg-[#FEF2F2] inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Log Out
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('login')}
+                  className="px-3 sm:px-3.5 min-h-[40px] text-xs font-medium border border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F4F4F5] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserCircle2 className="w-4 h-4 text-[#52525B] shrink-0" />
+                  <span>Sign In</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => globalFileInputRef.current?.click()}
-                className="px-3.5 sm:px-4 min-h-[40px] py-2 text-xs font-medium bg-[#18181B] text-white rounded-lg hover:bg-[#27272A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 sm:px-4 min-h-[40px] py-2 text-xs font-medium bg-[#18181B] text-white rounded-lg hover:bg-[#27272A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span className="sm:hidden">Upload</span>
-                <span className="hidden sm:inline">Upload Image</span>
+                <span className="lg:hidden">Upload</span>
+                <span className="hidden lg:inline">Upload Image</span>
               </button>
             </div>
           </div>
         </header>
+      )}
+
+      {/* Email Verification Notice for new email/password accounts */}
+      {activeTab !== 'game' && authUser && !authUser.emailVerified && (
+        <div className="bg-[#FFFBEB] border-b border-[#FDE68A]">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E]">
+            <span className="inline-flex items-center gap-2">
+              <MailCheck className="w-4 h-4 shrink-0" />
+              <span>
+                Please verify <strong>{authUser.email}</strong> to activate referral credits and sync your profile.
+                {verifyNotice ? ` ${verifyNotice}` : ''}
+              </span>
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleCheckVerified()}
+                className="font-semibold underline underline-offset-2 hover:text-[#78350F] cursor-pointer disabled:opacity-50"
+              >
+                I&apos;ve Verified
+              </button>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleResendVerification()}
+                className="font-medium hover:text-[#78350F] cursor-pointer disabled:opacity-50"
+              >
+                Resend Email
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Referral Invite Banner when arriving via ?ref=CODE */}
@@ -384,12 +591,12 @@ export default function App() {
         <div className="bg-[#EFF6FF] border-b border-[#BFDBFE]">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#1E40AF]">
             <span>
-              Invite code <strong className="font-mono">{pendingCode}</strong> applied — sign in with Google to activate +15 welcome credits.
+              Invite code <strong className="font-mono">{pendingCode}</strong> applied — create an account or sign in to activate +15 welcome credits.
             </span>
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => setActiveTab('refer')}
+                onClick={() => openAuthModal('register', `Invite code ${pendingCode} is ready — create an account to claim +15 welcome credits.`)}
                 className="font-semibold underline underline-offset-2 hover:text-[#1D4ED8] cursor-pointer"
               >
                 Claim Invite
@@ -442,7 +649,10 @@ export default function App() {
         {activeTab === 'pricing' && (
           <PricingView
             userUid={authUser?.uid}
+            userEmail={authUser?.email || undefined}
             onNavigate={setActiveTab}
+            onOpenAuth={openAuthModal}
+            onSignOut={handleSignOut}
           />
         )}
 
@@ -455,8 +665,12 @@ export default function App() {
               profileLoading={profileLoading}
               profileError={profileError}
               pendingCode={pendingCode}
-              onSignIn={handleSignIn}
+              verifyBusy={verifyBusy}
+              verifyNotice={verifyNotice}
+              onOpenAuth={openAuthModal}
               onSignOut={handleSignOut}
+              onResendVerification={handleResendVerification}
+              onCheckVerified={handleCheckVerified}
               onRetryProfile={handleRetryProfile}
               onProfileUpdated={setProfile}
             />
@@ -567,6 +781,13 @@ export default function App() {
           })}
         </nav>
       )}
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        reasonMessage={authModalReason}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
     </div>
   );
 }

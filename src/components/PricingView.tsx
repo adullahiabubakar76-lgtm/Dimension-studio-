@@ -10,9 +10,14 @@ import {
 } from '../types/pricing';
 import { WorkspaceTab } from '../types/studio';
 
+import { AuthModalMode } from './AuthModal';
+
 interface PricingViewProps {
   userUid?: string;
+  userEmail?: string;
   onNavigate: (tab: WorkspaceTab) => void;
+  onOpenAuth: (mode?: AuthModalMode, reason?: string) => void;
+  onSignOut: () => Promise<void>;
 }
 
 interface CheckoutFeedback {
@@ -32,7 +37,13 @@ function isSafeHttpsUrl(raw: unknown): raw is string {
   }
 }
 
-export const PricingView: React.FC<PricingViewProps> = ({ userUid, onNavigate }) => {
+export const PricingView: React.FC<PricingViewProps> = ({
+  userUid,
+  userEmail,
+  onNavigate,
+  onOpenAuth,
+  onSignOut,
+}) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<CheckoutFeedback | null>(null);
@@ -133,7 +144,7 @@ export const PricingView: React.FC<PricingViewProps> = ({ userUid, onNavigate })
           tone: 'pending',
           title: `${params.label} · $${params.amountUsd} USD selected`,
           message:
-            'Crypto checkout via NOWPayments is staged and ready. Once deployed and NOWPAYMENTS_API_KEY + NOWPAYMENTS_IPN_SECRET are added, clicking this button generates a live crypto invoice.',
+            'Live crypto checkout is not active on this preview URL yet. Refresh your latest development workspace or publish your updated deployment with checkout keys configured to generate a live NOWPayments invoice.',
         });
         return;
       }
@@ -178,6 +189,13 @@ export const PricingView: React.FC<PricingViewProps> = ({ userUid, onNavigate })
       onNavigate('resizer');
       return;
     }
+    if (!userUid) {
+      onOpenAuth(
+        'login',
+        `Sign in or create an account before upgrading to ${plan.name} so your plan activates automatically after crypto payment.`
+      );
+      return;
+    }
     const amountUsd =
       billingCycle === 'annual' ? plan.annualPriceUsd : plan.monthlyPriceUsd;
     void requestInvoice({
@@ -190,6 +208,13 @@ export const PricingView: React.FC<PricingViewProps> = ({ userUid, onNavigate })
   };
 
   const handlePackSelect = (pack: CreditPack) => {
+    if (!userUid) {
+      onOpenAuth(
+        'login',
+        `Sign in or create an account before purchasing ${pack.name} so your ${pack.credits} credits are added automatically after payment.`
+      );
+      return;
+    }
     void requestInvoice({
       key: `pack-${pack.id}`,
       itemType: 'credit_pack',
@@ -243,6 +268,46 @@ export const PricingView: React.FC<PricingViewProps> = ({ userUid, onNavigate })
             Annual (Save ~20%)
           </button>
         </div>
+      </section>
+
+      {/* Account Linking Strip */}
+      <section className="bg-white border border-[#E4E4E7] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        {userUid ? (
+          <>
+            <span className="text-[#52525B]">
+              Signed in as <strong className="text-[#18181B]">{userEmail || 'studio member'}</strong> — purchases link automatically to your account.
+            </span>
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="font-medium text-[#991B1B] hover:underline underline-offset-2 cursor-pointer"
+            >
+              Log Out
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="text-[#52525B]">
+              Sign in or register so your plan or credit pack activates automatically after crypto payment.
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="font-semibold text-[#18181B] hover:text-[#2563EB] cursor-pointer"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth('register')}
+                className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
+              >
+                Create Account
+              </button>
+            </div>
+          </>
+        )}
       </section>
 
       {/* Checkout Feedback Notice */}

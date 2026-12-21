@@ -100,8 +100,9 @@ function generateDeterministicCode(uid: string, salt = ''): string {
   return `DS${partA}${partB}`.replace(/[^A-Z0-9]/g, '9').slice(0, 10);
 }
 
-function buildSafeDisplayName(user: User): string {
-  const raw = user.displayName || user.email?.split('@')[0] || 'Studio Creator';
+function buildSafeDisplayName(user: User, displayNameOverride?: string): string {
+  const raw =
+    displayNameOverride || user.displayName || user.email?.split('@')[0] || 'Studio Creator';
   const cleaned = clampString(raw, MAX_DISPLAY_NAME);
   return cleaned.length >= 1 ? cleaned : 'Studio Creator';
 }
@@ -175,7 +176,8 @@ async function findAvailableReferralCode(uid: string): Promise<string> {
 
 export async function ensureUserProfile(
   user: User,
-  pendingCodeRaw?: string
+  pendingCodeRaw?: string,
+  displayNameOverride?: string
 ): Promise<StudioUserProfile> {
   const uid = user.uid;
   if (!UID_REGEX.test(uid)) {
@@ -202,7 +204,7 @@ export async function ensureUserProfile(
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  const displayName = buildSafeDisplayName(user);
+  const displayName = buildSafeDisplayName(user, displayNameOverride);
   const email = clampString(user.email || `${uid}@users.dimension.studio`, MAX_EMAIL);
   const ownerLabel = buildSafeOwnerLabel(displayName);
   const myCode = await findAvailableReferralCode(uid);

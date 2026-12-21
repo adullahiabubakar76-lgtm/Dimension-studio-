@@ -453,7 +453,7 @@ async function startServer() {
         res.status(503).json({
           code: "GATEWAY_PENDING",
           error:
-            "NOWPayments crypto checkout is staged and activates automatically after deployment once NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET are added in Settings > Secrets.",
+            "Live crypto checkout is not active on this deployment yet. Please try again after checkout keys are configured.",
           orderSummary: {
             description: orderSpec.description,
             amountUsd: orderSpec.amountUsd,

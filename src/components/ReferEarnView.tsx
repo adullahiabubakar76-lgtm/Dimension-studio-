@@ -6,11 +6,14 @@ import {
   Gift,
   LogIn,
   LogOut,
+  MailCheck,
   RefreshCw,
   Share2,
   Sparkles,
+  UserPlus,
   Users,
 } from 'lucide-react';
+import { AuthModalMode } from './AuthModal';
 import {
   CreditRedemptionItem,
   ReferralRecordItem,
@@ -36,8 +39,12 @@ interface ReferEarnViewProps {
   profileLoading: boolean;
   profileError: string | null;
   pendingCode: string;
-  onSignIn: () => Promise<void>;
+  verifyBusy: boolean;
+  verifyNotice: string | null;
+  onOpenAuth: (mode?: AuthModalMode, reason?: string) => void;
   onSignOut: () => Promise<void>;
+  onResendVerification: () => Promise<void>;
+  onCheckVerified: () => Promise<void>;
   onRetryProfile: () => Promise<void>;
   onProfileUpdated: (profile: StudioUserProfile) => void;
 }
@@ -61,8 +68,12 @@ export const ReferEarnView: React.FC<ReferEarnViewProps> = ({
   profileLoading,
   profileError,
   pendingCode,
-  onSignIn,
+  verifyBusy,
+  verifyNotice,
+  onOpenAuth,
   onSignOut,
+  onResendVerification,
+  onCheckVerified,
   onRetryProfile,
   onProfileUpdated,
 }) => {
@@ -263,23 +274,63 @@ export const ReferEarnView: React.FC<ReferEarnViewProps> = ({
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    setStatusMessage(null);
-    try {
-      await onSignIn();
-    } catch (error) {
-      setStatusMessage({
-        tone: 'error',
-        text: error instanceof Error ? error.message : 'Google sign-in was cancelled or blocked.',
-      });
-    }
-  };
-
   if (!authReady || profileLoading) {
     return (
       <div className="max-w-[1120px] mx-auto px-4 sm:px-6 py-10">
         <div className="bg-white border border-[#E4E4E7] rounded-xl p-8 text-sm text-[#71717A]">
           Syncing your Refer &amp; Earn studio account…
+        </div>
+      </div>
+    );
+  }
+
+  if (authUser && !authUser.emailVerified) {
+    return (
+      <div className="max-w-[1120px] mx-auto px-4 sm:px-6 py-10">
+        <div className="bg-white border border-[#E4E4E7] rounded-xl p-6 sm:p-8 space-y-5 max-w-xl">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 text-xs font-mono text-[#92400E]">
+              <MailCheck className="w-4 h-4" />
+              Email Verification Required
+            </div>
+            <h2 className="text-xl font-bold tracking-tight text-[#18181B]">
+              Verify your email to unlock Refer &amp; Earn
+            </h2>
+            <p className="text-xs text-[#52525B] leading-relaxed">
+              We sent a verification link to <strong className="text-[#18181B]">{authUser.email}</strong>.
+              Open the email and click the link to generate your referral code and claim any welcome bonus credits.
+            </p>
+            {verifyNotice && (
+              <p className="text-xs font-medium text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-3 py-2">
+                {verifyNotice}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void onCheckVerified()}
+              className="px-4 min-h-[44px] py-2 text-xs font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              I&apos;ve Verified — Continue
+            </button>
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void onResendVerification()}
+              className="px-4 min-h-[44px] py-2 text-xs font-medium border border-[#E4E4E7] text-[#18181B] hover:bg-[#FAFAFA] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Resend Email
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="px-4 min-h-[44px] py-2 text-xs font-medium text-[#991B1B] hover:bg-[#FEF2F2] rounded-lg transition-colors cursor-pointer"
+            >
+              Log Out
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -365,11 +416,26 @@ export const ReferEarnView: React.FC<ReferEarnViewProps> = ({
           <div className="pt-1 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={handleGoogleSignIn}
+              onClick={() =>
+                onOpenAuth(
+                  'register',
+                  pendingCode
+                    ? `Invite code ${pendingCode} is ready — create an account to activate +${WELCOME_BONUS_CREDITS} welcome credits.`
+                    : undefined
+                )
+              }
               className="px-5 min-h-[44px] py-2.5 text-sm font-medium bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
+              <UserPlus className="w-4 h-4" />
+              Create Free Account
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="px-5 min-h-[44px] py-2.5 text-sm font-medium border border-[#E4E4E7] bg-white text-[#18181B] rounded-lg hover:bg-[#FAFAFA] transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+            >
               <LogIn className="w-4 h-4" />
-              Continue with Google to Get Your Link
+              Sign In
             </button>
           </div>
         </section>
