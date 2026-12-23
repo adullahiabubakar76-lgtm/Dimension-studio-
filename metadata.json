@@ -1,6 +1,6 @@
 {
   "name": "Dimension Studio",
-  "description": "Automatic multi-dimension image resizer, smart focal cropper, Gemini aspect-ratio image generator, and Frame Master arcade puzzle.",
+  "description": "Resize images, make 300 DPI passport photos, clean signatures to 20–50 KB, merge photos to PDF, blur faces, split grids & convert HEIC free in your browser.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

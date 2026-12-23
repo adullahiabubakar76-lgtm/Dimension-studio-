@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Dimension Studio — Image Resizer & Passport Lab",
+  "short_name": "Dimension Studio",
+  "version": "1.0.0",
+  "description": "Resize images to exact social, web, and 300 DPI passport presets, scan page images, and create hosted HTML links right from your toolbar.",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://dimensionstudio.name.ng/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Dimension Studio",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

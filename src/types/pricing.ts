@@ -133,3 +133,89 @@ export const CREDIT_PACKS: CreditPack[] = [
     note: 'Best rate per credit for agencies & labs',
   },
 ];
+
+export interface PlanEntitlements {
+  planId: PlanId;
+  name: string;
+  hostedLinksPerMonth: number;
+  maxCustomTargets: number; // -1 means unlimited
+  allowLogoWatermark: boolean;
+  allowTiledWatermark: boolean;
+  allowCustomFilenamePrefix: boolean;
+  allowMultiSourceBatchZip: boolean;
+}
+
+export interface AccountEntitlementStatus {
+  planId: PlanId;
+  planName: string;
+  billingCycle: 'none' | 'monthly' | 'annual';
+  expiresAt: string | null;
+  hostedLinksLimit: number;
+  hostedLinksUsed: number;
+  hostedLinksRemaining: number;
+  monthKey: string;
+  entitlements: PlanEntitlements;
+  authenticated: boolean;
+}
+
+const PLAN_RANK: Record<PlanId, number> = {
+  free: 0,
+  creator: 1,
+  pro: 2,
+  agency: 3,
+};
+
+export const PLAN_ENTITLEMENTS: Record<PlanId, PlanEntitlements> = {
+  free: {
+    planId: 'free',
+    name: 'Starter',
+    hostedLinksPerMonth: 25,
+    maxCustomTargets: 2,
+    allowLogoWatermark: false,
+    allowTiledWatermark: false,
+    allowCustomFilenamePrefix: false,
+    allowMultiSourceBatchZip: false,
+  },
+  creator: {
+    planId: 'creator',
+    name: 'Creator',
+    hostedLinksPerMonth: 250,
+    maxCustomTargets: -1,
+    allowLogoWatermark: true,
+    allowTiledWatermark: true,
+    allowCustomFilenamePrefix: true,
+    allowMultiSourceBatchZip: false,
+  },
+  pro: {
+    planId: 'pro',
+    name: 'Pro Studio',
+    hostedLinksPerMonth: 1500,
+    maxCustomTargets: -1,
+    allowLogoWatermark: true,
+    allowTiledWatermark: true,
+    allowCustomFilenamePrefix: true,
+    allowMultiSourceBatchZip: true,
+  },
+  agency: {
+    planId: 'agency',
+    name: 'Agency',
+    hostedLinksPerMonth: 10000,
+    maxCustomTargets: -1,
+    allowLogoWatermark: true,
+    allowTiledWatermark: true,
+    allowCustomFilenamePrefix: true,
+    allowMultiSourceBatchZip: true,
+  },
+};
+
+export function isPlanAtLeast(current: PlanId, required: PlanId): boolean {
+  return (PLAN_RANK[current] ?? 0) >= (PLAN_RANK[required] ?? 0);
+}
+
+export function normalizePlanId(raw: unknown): PlanId {
+  if (raw === 'creator' || raw === 'pro' || raw === 'agency') {
+    return raw;
+  }
+  return 'free';
+}
+

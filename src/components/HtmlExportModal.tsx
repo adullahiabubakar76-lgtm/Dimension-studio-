@@ -10,7 +10,9 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
 import { ResizedOutput } from '../types/studio';
+import { AccountEntitlementStatus } from '../types/pricing';
 import { buildOutputFilename, formatBytes } from '../utils/imageResizer';
 import {
   blobToBase64,
@@ -24,12 +26,25 @@ import {
 interface HtmlExportModalProps {
   output: ResizedOutput;
   filenamePrefix?: string;
+  authUser: User | null;
+  entitlements: AccountEntitlementStatus;
+  onUsageUpdated: (usage: {
+    hostedLinksUsed: number;
+    hostedLinksLimit: number;
+    hostedLinksRemaining: number;
+    planName?: string;
+  }) => void;
+  onNavigatePricing: () => void;
   onClose: () => void;
 }
 
 export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
   output,
   filenamePrefix,
+  authUser,
+  entitlements,
+  onUsageUpdated,
+  onNavigatePricing,
   onClose,
 }) => {
   const [dataUrl, setDataUrl] = useState<string>('');
@@ -40,6 +55,9 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
   } | null>(null);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [quotaReached, setQuotaReached] = useState<boolean>(
+    entitlements.hostedLinksUsed >= entitlements.hostedLinksLimit
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const outputFilename = buildOutputFilename(output, filenamePrefix);
@@ -100,9 +118,19 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
     setPublishError(null);
     try {
       const base64Data = await blobToBase64(output.blob);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authUser) {
+        try {
+          const idToken = await authUser.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        } catch {
+          // Proceed cleanly; server enforces guest limits if token cannot be attached
+        }
+      }
+
       const response = await fetch('/api/share-asset', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           base64Data,
           mimeType: output.format,
@@ -110,10 +138,29 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
         }),
       });
       const data = await response.json();
+      if (data?.usage) {
+        onUsageUpdated({
+          hostedLinksUsed: Number(data.usage.hostedLinksUsed || 0),
+          hostedLinksLimit: Number(data.usage.hostedLinksLimit || entitlements.hostedLinksLimit),
+          hostedLinksRemaining: Number(data.usage.hostedLinksRemaining || 0),
+          planName: typeof data.usage.planName === 'string' ? data.usage.planName : undefined,
+        });
+      }
+      if (response.status === 429 && data?.code === 'QUOTA_EXCEEDED') {
+        setQuotaReached(true);
+        setPublishError(data.error || 'Monthly hosted link limit reached.');
+        return;
+      }
       if (!response.ok) {
         setPublishError(data.error || 'Could not generate hosted link.');
         return;
       }
+      setQuotaReached(
+        Boolean(
+          data?.usage &&
+            Number(data.usage.hostedLinksUsed) >= Number(data.usage.hostedLinksLimit)
+        )
+      );
       setHostedLinks({
         imageUrl: data.imageUrl,
         downloadUrl: data.downloadUrl,
@@ -205,10 +252,49 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
               )}
             </div>
 
+            {/* Monthly Quota Bar */}
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#52525B]">
+                <span>{entitlements.planName} Plan · Monthly Hosted Links</span>
+                <span className={quotaReached ? 'text-[#991B1B] font-semibold' : ''}>
+                  {entitlements.hostedLinksUsed} / {entitlements.hostedLinksLimit} used
+                </span>
+              </div>
+              <div className="h-1.5 w-full bg-[#E4E4E7] rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    quotaReached ? 'bg-[#DC2626]' : 'bg-[#2563EB]'
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (entitlements.hostedLinksUsed /
+                          Math.max(1, entitlements.hostedLinksLimit)) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+
             {publishError && (
-              <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FCA5A5] rounded-lg p-2.5">
-                {publishError}
-              </p>
+              <div className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FCA5A5] rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span>{publishError}</span>
+                {quotaReached && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigatePricing();
+                    }}
+                    className="px-3 py-1.5 text-[11px] font-medium bg-[#18181B] text-white rounded-md hover:bg-[#27272A] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Upgrade Plan
+                  </button>
+                )}
+              </div>
             )}
 
             {hostedLinks && (

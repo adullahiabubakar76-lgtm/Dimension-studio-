@@ -204,13 +204,13 @@ const PLAN_HOSTED_LINK_LIMITS: Record<string, number> = {
   agency: 10000,
 };
 
-export async function recordNowPaymentsStatusUpdate(params: {
+export async function recordPaymentStatusUpdate(params: {
   orderId: string;
   paymentStatus: string;
   invoiceId?: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return;
+  if (!supabase) return false;
 
   const { data: existingOrder } = await supabase
     .from("payment_orders")
@@ -225,40 +225,48 @@ export async function recordNowPaymentsStatusUpdate(params: {
 
   let didTransitionToComplete = false;
   if (isTerminalTarget) {
+    const updatePayload: Record<string, string> = {
+      provider_payment_status: normalizedStatus,
+      updated_at: new Date().toISOString(),
+    };
+    if (params.invoiceId) {
+      updatePayload.provider_invoice_id = params.invoiceId.slice(0, 128);
+    }
+
     const { data: updatedRows, error } = await supabase
       .from("payment_orders")
-      .update({
-        provider_payment_status: normalizedStatus,
-        provider_invoice_id: (params.invoiceId || "").slice(0, 128),
-        updated_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq("order_id", params.orderId)
       .not("provider_payment_status", "in", "(finished,confirmed)")
       .select("order_id");
 
     if (error) {
       console.error("Supabase payment_orders update error:", error.message);
-      return;
+      return false;
     }
     didTransitionToComplete = Array.isArray(updatedRows) && updatedRows.length > 0;
   } else {
+    const updatePayload: Record<string, string> = {
+      provider_payment_status: normalizedStatus,
+      updated_at: new Date().toISOString(),
+    };
+    if (params.invoiceId) {
+      updatePayload.provider_invoice_id = params.invoiceId.slice(0, 128);
+    }
+
     const { error } = await supabase
       .from("payment_orders")
-      .update({
-        provider_payment_status: normalizedStatus,
-        provider_invoice_id: (params.invoiceId || "").slice(0, 128),
-        updated_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq("order_id", params.orderId);
 
     if (error) {
       console.error("Supabase payment_orders update error:", error.message);
-      return;
+      return false;
     }
   }
 
   if (!didTransitionToComplete || !existingOrder || !existingOrder.user_uid) {
-    return;
+    return didTransitionToComplete;
   }
 
   if (existingOrder.item_type === "credit_pack") {
@@ -282,7 +290,7 @@ export async function recordNowPaymentsStatusUpdate(params: {
           .eq("uid", existingOrder.user_uid);
       }
     }
-    return;
+    return true;
   }
 
   if (existingOrder.item_type === "plan") {
@@ -306,6 +314,16 @@ export async function recordNowPaymentsStatusUpdate(params: {
       }
     }
   }
+
+  return true;
+}
+
+export async function recordNowPaymentsStatusUpdate(params: {
+  orderId: string;
+  paymentStatus: string;
+  invoiceId?: string;
+}): Promise<void> {
+  await recordPaymentStatusUpdate(params);
 }
 
 export async function getPaymentOrderStatus(orderId: string): Promise<{
@@ -315,6 +333,7 @@ export async function getPaymentOrderStatus(orderId: string): Promise<{
   billingCycle: string;
   amountUsd: number;
   status: string;
+  provider?: string;
 } | null> {
   const supabase = getSupabaseServerClient();
   if (!supabase || !/^[a-zA-Z0-9_-]{6,128}$/.test(orderId)) {
@@ -323,7 +342,7 @@ export async function getPaymentOrderStatus(orderId: string): Promise<{
 
   const { data, error } = await supabase
     .from("payment_orders")
-    .select("order_id, item_type, item_id, billing_cycle, amount_usd, provider_payment_status")
+    .select("order_id, item_type, item_id, billing_cycle, amount_usd, provider, provider_payment_status")
     .eq("order_id", orderId)
     .maybeSingle();
 
@@ -338,5 +357,6 @@ export async function getPaymentOrderStatus(orderId: string): Promise<{
     billingCycle: data.billing_cycle,
     amountUsd: Number(data.amount_usd || 0),
     status: data.provider_payment_status,
+    provider: typeof data.provider === "string" ? data.provider : undefined,
   };
 }

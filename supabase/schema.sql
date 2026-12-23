@@ -131,9 +131,21 @@ alter table public.profiles
   add column if not exists plan_expires_at timestamptz,
   add column if not exists hosted_links_limit integer not null default 25 check (hosted_links_limit >= 0);
 
--- 9. Explicit service_role grants for server-side routes (webhooks, order logging, shared asset metadata)
+-- 9. Monthly hosted-link quota ledger (server service role only)
+create table if not exists public.hosted_link_usage (
+  owner_key text not null check (char_length(owner_key) between 1 and 128),
+  month_key text not null check (month_key ~ '^[0-9]{4}-[0-9]{2}$'),
+  links_used integer not null default 0 check (links_used >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (owner_key, month_key)
+);
+
+alter table public.hosted_link_usage enable row level security;
+
+-- 10. Explicit service_role grants for server-side routes (webhooks, order logging, quotas, shared asset metadata)
 grant usage on schema public to service_role;
 grant select, insert, update on table public.shared_assets to service_role;
 grant select, insert, update on table public.profiles to service_role;
 grant select, insert, update on table public.payment_orders to service_role;
+grant select, insert, update on table public.hosted_link_usage to service_role;
 notify pgrst, 'reload schema';

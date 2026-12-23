@@ -1,5 +1,20 @@
 export type WorkspaceTab = 'resizer' | 'studio' | 'generator' | 'pricing' | 'refer' | 'game' | 'about';
 
+export type StudioToolMode =
+  | 'kit'
+  | 'editor3d'
+  | 'cartoon'
+  | 'alphabet'
+  | 'passport'
+  | 'signature'
+  | 'pdf'
+  | 'blur'
+  | 'splitter'
+  | 'favicon'
+  | 'convert'
+  | 'contact'
+  | 'cutout';
+
 export interface StudioUserProfile {
   uid: string;
   displayName: string;

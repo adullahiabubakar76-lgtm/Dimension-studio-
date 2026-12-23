@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dimension Studio</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">Dimension Studio</div>
+      <a id="open-full-app" class="top-link" href="https://dimensionstudio.name.ng" target="_blank" rel="noopener noreferrer">
+        Open Studio ↗
+      </a>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Extension views">
+      <button type="button" role="tab" class="tab active" data-tab="resize" aria-selected="true">Resize</button>
+      <button type="button" role="tab" class="tab" data-tab="page" aria-selected="false">Page Images</button>
+      <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false">Settings</button>
+    </nav>
+
+    <main class="content">
+      <!-- RESIZE PANEL -->
+      <section id="panel-resize" class="panel active">
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop or select an image">
+          <input id="file-input" type="file" accept="image/*" hidden />
+          <div id="drop-empty" class="drop-empty">
+            <div class="drop-title">Drop an image or click to browse</div>
+            <div class="drop-sub">PNG, JPG, or WebP · EXIF stripped locally</div>
+          </div>
+          <div id="drop-preview" class="drop-preview hidden">
+            <img id="preview-img" alt="Selected source preview" />
+            <div class="preview-meta">
+              <div id="preview-name" class="preview-name">image.png</div>
+              <div id="preview-dims" class="preview-dims">0 × 0 px</div>
+              <button id="change-file-btn" type="button" class="link-btn">Change image</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="preset-select">Target Preset</label>
+          <select id="preset-select">
+            <option value="1080x1080|ig-square">Instagram Square (1080 × 1080)</option>
+            <option value="1080x1350|ig-portrait">Instagram Portrait (1080 × 1350)</option>
+            <option value="1280x720|yt-thumb">YouTube Thumbnail (1280 × 720)</option>
+            <option value="1200x627|linkedin">LinkedIn / X Post (1200 × 627)</option>
+            <option value="1600x900|web-hero">Web Hero Banner (1600 × 900)</option>
+            <option value="600x600|us-passport">US Passport 2×2" (600 × 600)</option>
+            <option value="413x531|uk-passport">UK / EU Passport (413 × 531)</option>
+            <option value="512x512|app-icon">App Icon (512 × 512)</option>
+          </select>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="fit-select">Fit Mode</label>
+            <select id="fit-select">
+              <option value="cover">Smart Crop</option>
+              <option value="contain">Fit Matte (White)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="format-select">Format</label>
+            <select id="format-select">
+              <option value="image/webp">WebP</option>
+              <option value="image/jpeg">JPEG</option>
+              <option value="image/png">PNG</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="quality-row" class="field">
+          <div class="label-row">
+            <label for="quality-range">Quality</label>
+            <span id="quality-val" class="mono">90%</span>
+          </div>
+          <input id="quality-range" type="range" min="40" max="100" step="5" value="90" />
+        </div>
+
+        <div id="resize-status" class="status hidden" role="status"></div>
+
+        <div class="actions">
+          <button id="download-btn" type="button" class="btn btn-primary" disabled>
+            Resize &amp; Download
+          </button>
+          <button id="share-btn" type="button" class="btn btn-secondary" disabled>
+            Copy Hosted Link
+          </button>
+        </div>
+      </section>
+
+      <!-- PAGE IMAGES PANEL -->
+      <section id="panel-page" class="panel">
+        <div class="page-intro">
+          <p>Scan images on the active browser tab (120px or larger) to resize or create a passport sheet in one click.</p>
+          <button id="scan-btn" type="button" class="btn btn-primary full">Scan Images on This Page</button>
+        </div>
+        <div id="scan-status" class="status hidden" role="status"></div>
+        <div id="scan-list" class="scan-list"></div>
+        <div class="upgrade-note">
+          Need multi-photo ZIP delivery, custom logo watermarks, or 250–10,000 hosted links/month?
+          <a id="upgrade-link" href="https://dimensionstudio.name.ng/?tab=pricing" target="_blank" rel="noopener noreferrer">View Studio Plans →</a>
+        </div>
+      </section>
+
+      <!-- SETTINGS PANEL -->
+      <section id="panel-settings" class="panel">
+        <div class="field">
+          <label for="studio-url-input">Dimension Studio URL</label>
+          <input id="studio-url-input" type="url" placeholder="https://dimensionstudio.name.ng" />
+          <div class="hint">Defaults to your live site. You can temporarily point this at a preview URL for testing.</div>
+        </div>
+        <div class="actions">
+          <button id="save-url-btn" type="button" class="btn btn-primary">Save URL</button>
+          <button id="reset-url-btn" type="button" class="btn btn-secondary">Reset Default</button>
+        </div>
+        <div id="settings-status" class="status hidden" role="status"></div>
+
+        <div class="quick-links">
+          <a id="ql-studio" href="https://dimensionstudio.name.ng/?tab=studio" target="_blank" rel="noopener noreferrer">Passport &amp; Print Lab ↗</a>
+          <a id="ql-pricing" href="https://dimensionstudio.name.ng/?tab=pricing" target="_blank" rel="noopener noreferrer">Pricing &amp; Quotas ↗</a>
+          <a id="ql-refer" href="https://dimensionstudio.name.ng/?tab=refer" target="_blank" rel="noopener noreferrer">Refer &amp; Earn Credits ↗</a>
+        </div>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,13 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
   ArrowRight,
+  Box,
+  Briefcase,
   Check,
   Clock,
   Crosshair,
   Download,
   Eraser,
+  EyeOff,
+  FileText,
   Grid3X3,
   IdCard,
+  LayoutGrid,
+  Palette,
+  PenLine,
+  Sliders,
+  Type,
   Upload,
 } from 'lucide-react';
 import {
@@ -15,6 +25,7 @@ import {
   PASSPORT_PRESETS,
   PRINT_PAPER_PRESETS,
   SourceImageItem,
+  StudioToolMode,
   WatermarkConfig,
 } from '../types/studio';
 import {
@@ -24,6 +35,16 @@ import {
   renderPassportPrintSheet,
   renderStudioBackdropCleanup,
 } from '../utils/imageResizer';
+import { SignatureCleanerTool } from './studio-tools/SignatureCleanerTool';
+import { ImageToPdfTool, PdfQueueItem } from './studio-tools/ImageToPdfTool';
+import { PrivacyBlurTool } from './studio-tools/PrivacyBlurTool';
+import { GridSplitterTool } from './studio-tools/GridSplitterTool';
+import { FaviconPackTool } from './studio-tools/FaviconPackTool';
+import { FormatPolishTool } from './studio-tools/FormatPolishTool';
+import { PortalKitTool } from './studio-tools/PortalKitTool';
+import { Editor3DTool } from './studio-tools/Editor3DTool';
+import { CartoonizerTool } from './studio-tools/CartoonizerTool';
+import { AlphabetConverterTool } from './studio-tools/AlphabetConverterTool';
 
 interface StudioLabViewProps {
   sources: SourceImageItem[];
@@ -31,9 +52,30 @@ interface StudioLabViewProps {
   onSelectSource: (id: string) => void;
   onUploadFiles: (files: FileList | File[]) => void;
   onSendToResizer: (imageUrl: string, suggestedName: string) => void;
+  onAddSourceToStudio?: (imageUrl: string, suggestedName: string) => Promise<void>;
+  initialTool?: StudioToolMode;
+  onToolChange?: (tool: StudioToolMode) => void;
 }
 
-type StudioToolMode = 'passport' | 'contact' | 'cutout';
+const TOOL_TABS: {
+  id: StudioToolMode;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'kit', label: 'Portal Kit', Icon: Briefcase },
+  { id: 'editor3d', label: '3D Editor', Icon: Box },
+  { id: 'cartoon', label: 'Cartoon', Icon: Palette },
+  { id: 'alphabet', label: 'Alphabet 2D/3D', Icon: Type },
+  { id: 'passport', label: 'Passport & ID', Icon: IdCard },
+  { id: 'signature', label: 'Signature', Icon: PenLine },
+  { id: 'pdf', label: 'Image to PDF', Icon: FileText },
+  { id: 'blur', label: 'Privacy Blur', Icon: EyeOff },
+  { id: 'splitter', label: 'Grid Split', Icon: LayoutGrid },
+  { id: 'favicon', label: 'Favicon Pack', Icon: AppWindow },
+  { id: 'convert', label: 'Convert & Fix', Icon: Sliders },
+  { id: 'contact', label: 'Contact Sheet', Icon: Grid3X3 },
+  { id: 'cutout', label: 'Backdrop', Icon: Eraser },
+];
 
 export const StudioLabView: React.FC<StudioLabViewProps> = ({
   sources,
@@ -41,8 +83,71 @@ export const StudioLabView: React.FC<StudioLabViewProps> = ({
   onSelectSource,
   onUploadFiles,
   onSendToResizer,
+  onAddSourceToStudio,
+  initialTool = 'kit',
+  onToolChange,
 }) => {
-  const [tool, setTool] = useState<StudioToolMode>('passport');
+  const [tool, setTool] = useState<StudioToolMode>(initialTool);
+  const [pdfItems, setPdfItems] = useState<PdfQueueItem[]>([]);
+  const chainedUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    setTool(initialTool);
+  }, [initialTool]);
+
+  useEffect(() => {
+    return () => {
+      chainedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
+
+  const switchTool = (next: StudioToolMode) => {
+    setTool(next);
+    onToolChange?.(next);
+  };
+
+  // Copies a generated blob URL into an independent URL so it survives unmounting source tools
+  const handleAddOutputToPdf = async (imageUrl: string, name: string) => {
+    try {
+      const resp = await fetch(imageUrl);
+      const blob = await resp.blob();
+      const stableUrl = URL.createObjectURL(blob);
+      chainedUrlsRef.current.push(stableUrl);
+      setPdfItems((prev) => [
+        ...prev,
+        {
+          id: `chain-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          url: stableUrl,
+          isLocalObjectUrl: true,
+        },
+      ]);
+      switchTool('pdf');
+    } catch {
+      setPdfItems((prev) => [
+        ...prev,
+        {
+          id: `chain-${Date.now()}`,
+          name,
+          url: imageUrl,
+        },
+      ]);
+      switchTool('pdf');
+    }
+  };
+
+  // Chains a stylized cartoon output directly into the 3D Photo Editor
+  const handleSendOutputTo3D = async (imageUrl: string, name: string) => {
+    try {
+      if (onAddSourceToStudio) {
+        await onAddSourceToStudio(imageUrl, name);
+      }
+      switchTool('editor3d');
+    } catch {
+      switchTool('editor3d');
+    }
+  };
+
   const activeSource = useMemo(
     () => sources.find((s) => s.id === activeSourceId) ?? sources[0],
     [sources, activeSourceId]
@@ -241,7 +346,7 @@ export const StudioLabView: React.FC<StudioLabViewProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -253,55 +358,139 @@ export const StudioLabView: React.FC<StudioLabViewProps> = ({
       />
 
       {/* Studio Lab Tool Switcher */}
-      <div className="bg-white border border-[#E4E4E7] rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F4F4F5] rounded-lg w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setTool('passport')}
-            className={`flex-1 sm:flex-initial px-3 py-2 min-h-[40px] text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              tool === 'passport'
-                ? 'bg-white text-[#18181B] shadow-xs'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <IdCard className="w-3.5 h-3.5 text-[#2563EB]" />
-            Passport &amp; ID
-          </button>
-          <button
-            type="button"
-            onClick={() => setTool('contact')}
-            className={`flex-1 sm:flex-initial px-3 py-2 min-h-[40px] text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              tool === 'contact'
-                ? 'bg-white text-[#18181B] shadow-xs'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <Grid3X3 className="w-3.5 h-3.5 text-[#2563EB]" />
-            Contact Sheet
-          </button>
-          <button
-            type="button"
-            onClick={() => setTool('cutout')}
-            className={`flex-1 sm:flex-initial px-3 py-2 min-h-[40px] text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              tool === 'cutout'
-                ? 'bg-white text-[#18181B] shadow-xs'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <Eraser className="w-3.5 h-3.5 text-[#2563EB]" />
-            Backdrop Cutout
-          </button>
+      <div className="bg-white border border-[#E4E4E7] rounded-xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-[#F4F4F5] rounded-lg overflow-x-auto max-w-full">
+          {TOOL_TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => switchTool(id)}
+              className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                tool === id
+                  ? 'bg-white text-[#18181B] shadow-xs'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+              {label}
+              {id === 'pdf' && pdfItems.length > 0 && (
+                <span className="ml-0.5 text-[10px] font-mono text-[#71717A]">
+                  ({pdfItems.length})
+                </span>
+              )}
+            </button>
+          ))}
         </div>
 
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="px-3.5 py-2 text-xs font-medium bg-[#18181B] text-white rounded-lg hover:bg-[#27272A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          className="px-3.5 py-2 min-h-[40px] text-xs font-medium bg-[#18181B] text-white rounded-lg hover:bg-[#27272A] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Upload className="w-3.5 h-3.5" />
-          Upload Studio Photos
+          Upload Photos
         </button>
       </div>
+
+      {/* TOOL: ONE-CLICK PORTAL SUBMISSION KIT */}
+      {tool === 'kit' && (
+        <PortalKitTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+        />
+      )}
+
+      {/* TOOL: 3D PHOTO EDITOR */}
+      {tool === 'editor3d' && (
+        <Editor3DTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+          onSendToResizer={onSendToResizer}
+          onAddToPdf={handleAddOutputToPdf}
+        />
+      )}
+
+      {/* TOOL: PICTURES TO CARTOON CONVERTER */}
+      {tool === 'cartoon' && (
+        <CartoonizerTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+          onSendToResizer={onSendToResizer}
+          onAddToPdf={handleAddOutputToPdf}
+          onSendTo3D={handleSendOutputTo3D}
+        />
+      )}
+
+      {/* TOOL: ALPHABET TO 2D & 3D CONVERTER */}
+      {tool === 'alphabet' && (
+        <AlphabetConverterTool
+          onSendToResizer={onSendToResizer}
+          onAddToPdf={handleAddOutputToPdf}
+        />
+      )}
+
+      {/* TOOL: SIGNATURE CLEANER & KB RESIZER */}
+      {tool === 'signature' && (
+        <SignatureCleanerTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+          onUploadFiles={onUploadFiles}
+          onSendToResizer={onSendToResizer}
+          onAddToPdf={handleAddOutputToPdf}
+        />
+      )}
+
+      {/* TOOL: MULTI-PHOTO IMAGE TO PDF */}
+      {tool === 'pdf' && (
+        <ImageToPdfTool
+          sources={sources}
+          pdfItems={pdfItems}
+          onSetPdfItems={setPdfItems}
+        />
+      )}
+
+      {/* TOOL: PRIVACY BLUR & REDACT */}
+      {tool === 'blur' && (
+        <PrivacyBlurTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+          onSendToResizer={onSendToResizer}
+          onAddToPdf={handleAddOutputToPdf}
+        />
+      )}
+
+      {/* TOOL: CAROUSEL & GRID SPLITTER */}
+      {tool === 'splitter' && (
+        <GridSplitterTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+        />
+      )}
+
+      {/* TOOL: FAVICON & WEB APP ICON PACK */}
+      {tool === 'favicon' && (
+        <FaviconPackTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+        />
+      )}
+
+      {/* TOOL: FORMAT CONVERTER + ROTATE / FLIP / AVATAR / POLISH */}
+      {tool === 'convert' && (
+        <FormatPolishTool
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={onSelectSource}
+          onSendToResizer={onSendToResizer}
+        />
+      )}
 
       {/* TOOL 1: PASSPORT & ID PRINT SHEET BUILDER */}
       {tool === 'passport' && (

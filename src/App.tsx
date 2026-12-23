@@ -22,15 +22,21 @@ import {
   DimensionTarget,
   SAMPLE_SOURCE_IMAGES,
   SourceImageItem,
+  StudioToolMode,
   StudioUserProfile,
   WorkspaceTab,
 } from './types/studio';
+import {
+  AccountEntitlementStatus,
+  PLAN_ENTITLEMENTS,
+} from './types/pricing';
 import { auth } from './firebase';
 import {
   captureReferralCodeFromUrl,
   ensureUserProfile,
 } from './services/referralService';
 import { computeRatioLabel, loadImageElement } from './utils/imageResizer';
+import { convertHeicFileIfNeeded } from './utils/studioTools';
 import { ResizerWorkspace } from './components/ResizerWorkspace';
 import { StudioLabView } from './components/StudioLabView';
 import { GeminiGeneratorView } from './components/GeminiGeneratorView';
@@ -43,6 +49,7 @@ import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('resizer');
+  const [studioTool, setStudioTool] = useState<StudioToolMode>('kit');
   const [sources, setSources] = useState<SourceImageItem[]>([]);
   const [activeSourceId, setActiveSourceId] = useState<string>('');
   const [targets, setTargets] = useState<DimensionTarget[]>(DEFAULT_DIMENSION_TARGETS);
@@ -62,6 +69,19 @@ export default function App() {
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
 
+  const [entitlements, setEntitlements] = useState<AccountEntitlementStatus>(() => ({
+    planId: 'free',
+    planName: PLAN_ENTITLEMENTS.free.name,
+    billingCycle: 'none',
+    expiresAt: null,
+    hostedLinksLimit: PLAN_ENTITLEMENTS.free.hostedLinksPerMonth,
+    hostedLinksUsed: 0,
+    hostedLinksRemaining: PLAN_ENTITLEMENTS.free.hostedLinksPerMonth,
+    monthKey: `${new Date().getUTCFullYear()}-${String(new Date().getUTCMonth() + 1).padStart(2, '0')}`,
+    entitlements: PLAN_ENTITLEMENTS.free,
+    authenticated: false,
+  }));
+
   const globalFileInputRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const uploadedUrlsRef = useRef<string[]>([]);
@@ -73,8 +93,78 @@ export default function App() {
     }
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get('payment');
-    if (paymentState === 'success' || paymentState === 'cancelled') {
+    const paystackRef = params.get('reference') || params.get('trxref') || '';
+    if (
+      paymentState === 'success' ||
+      paymentState === 'cancelled' ||
+      params.get('provider') === 'paystack' ||
+      paystackRef.startsWith('ps_')
+    ) {
       setActiveTab('pricing');
+      return;
+    }
+
+    const tabParam = params.get('tab');
+    const toolParam = params.get('tool');
+    const validTools: StudioToolMode[] = [
+      'kit',
+      'editor3d',
+      'cartoon',
+      'alphabet',
+      'passport',
+      'signature',
+      'pdf',
+      'blur',
+      'splitter',
+      'favicon',
+      'convert',
+      'contact',
+      'cutout',
+    ];
+    if (toolParam && validTools.includes(toolParam as StudioToolMode)) {
+      setStudioTool(toolParam as StudioToolMode);
+      setActiveTab('studio');
+    } else if (
+      tabParam === 'resizer' ||
+      tabParam === 'studio' ||
+      tabParam === 'pricing' ||
+      tabParam === 'refer' ||
+      tabParam === 'about' ||
+      tabParam === 'generator'
+    ) {
+      setActiveTab(tabParam);
+    }
+
+    const rawSrc = params.get('src')?.trim() || '';
+    if (rawSrc) {
+      try {
+        const parsed = new URL(rawSrc);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          const safeUrl = parsed.href;
+          const fileLabel = decodeURIComponent(
+            parsed.pathname.split('/').pop() || 'web-image.jpg'
+          ).slice(0, 60);
+          loadImageElement(safeUrl)
+            .then((img) => {
+              const item: SourceImageItem = {
+                id: `ext-${Date.now()}`,
+                name: fileLabel || 'web-image',
+                url: safeUrl,
+                width: img.naturalWidth || 1200,
+                height: img.naturalHeight || 800,
+                origin: 'upload',
+                focalPoint: { x: 0.5, y: 0.5 },
+              };
+              setSources((prev) => [item, ...prev]);
+              setActiveSourceId(item.id);
+            })
+            .catch(() => {
+              // Ignore unreachable cross-origin image safely
+            });
+        }
+      } catch {
+        // Ignore malformed src URL
+      }
     }
   }, []);
 
@@ -112,12 +202,55 @@ export default function App() {
     []
   );
 
+  const refreshEntitlements = useCallback(async (userOverride?: User | null) => {
+    const targetUser = userOverride !== undefined ? userOverride : auth.currentUser;
+    try {
+      const headers: Record<string, string> = {};
+      if (targetUser) {
+        try {
+          const token = await targetUser.getIdToken();
+          headers.Authorization = `Bearer ${token}`;
+        } catch {
+          // Proceed unauthenticated (server enforces free tier)
+        }
+      }
+      const res = await fetch('/api/account/entitlements', { headers });
+      if (!res.ok) return;
+      const data = (await res.json()) as AccountEntitlementStatus;
+      if (data && data.entitlements) {
+        setEntitlements(data);
+      }
+    } catch {
+      // Keep fail-closed current entitlement state
+    }
+  }, []);
+
+  const handleUsageUpdated = useCallback(
+    (usage: {
+      hostedLinksUsed: number;
+      hostedLinksLimit: number;
+      hostedLinksRemaining: number;
+      planName?: string;
+    }) => {
+      setEntitlements((prev) => ({
+        ...prev,
+        planName: usage.planName || prev.planName,
+        hostedLinksUsed: usage.hostedLinksUsed,
+        hostedLinksLimit: usage.hostedLinksLimit,
+        hostedLinksRemaining: usage.hostedLinksRemaining,
+      }));
+    },
+    []
+  );
+
   useEffect(() => {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
       setAuthUser(user);
       setAuthReady(true);
+
+      void refreshEntitlements(user);
 
       if (!user) {
         setProfile(null);
@@ -135,7 +268,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, [loadUserProfile]);
+  }, [loadUserProfile, refreshEntitlements]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -255,11 +388,13 @@ export default function App() {
   }, []);
 
   const handleUploadFiles = useCallback(async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
-    if (files.length === 0) return;
+    const rawFiles = Array.from(fileList);
+    if (rawFiles.length === 0) return;
 
     const newItems: SourceImageItem[] = [];
-    for (const file of files) {
+    for (const rawFile of rawFiles) {
+      const file = await convertHeicFileIfNeeded(rawFile);
+      if (!file.type.startsWith('image/')) continue;
       const url = URL.createObjectURL(file);
       uploadedUrlsRef.current.push(url);
       try {
@@ -288,11 +423,18 @@ export default function App() {
   const handleSendGeneratedToResizer = useCallback(
     async (imageUrl: string, suggestedName: string) => {
       try {
-        const img = await loadImageElement(imageUrl);
+        let stableUrl = imageUrl;
+        if (imageUrl.startsWith('blob:')) {
+          const resp = await fetch(imageUrl);
+          const blob = await resp.blob();
+          stableUrl = URL.createObjectURL(blob);
+          uploadedUrlsRef.current.push(stableUrl);
+        }
+        const img = await loadImageElement(stableUrl);
         const item: SourceImageItem = {
           id: `gen-${Date.now()}`,
           name: suggestedName,
-          url: imageUrl,
+          url: stableUrl,
           width: img.naturalWidth || 1024,
           height: img.naturalHeight || 1024,
           origin: 'generated',
@@ -301,6 +443,35 @@ export default function App() {
         setSources((prev) => [item, ...prev]);
         setActiveSourceId(item.id);
         setActiveTab('resizer');
+      } catch {
+        // Handled cleanly
+      }
+    },
+    []
+  );
+
+  const handleAddSourceToStudio = useCallback(
+    async (imageUrl: string, suggestedName: string) => {
+      try {
+        let stableUrl = imageUrl;
+        if (imageUrl.startsWith('blob:')) {
+          const resp = await fetch(imageUrl);
+          const blob = await resp.blob();
+          stableUrl = URL.createObjectURL(blob);
+          uploadedUrlsRef.current.push(stableUrl);
+        }
+        const img = await loadImageElement(stableUrl);
+        const item: SourceImageItem = {
+          id: `studio-${Date.now()}`,
+          name: suggestedName,
+          url: stableUrl,
+          width: img.naturalWidth || 1024,
+          height: img.naturalHeight || 1024,
+          origin: 'generated',
+          focalPoint: { x: 0.5, y: 0.5 },
+        };
+        setSources((prev) => [item, ...prev]);
+        setActiveSourceId(item.id);
       } catch {
         // Handled cleanly
       }
@@ -371,7 +542,7 @@ export default function App() {
       <input
         ref={globalFileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -484,11 +655,19 @@ export default function App() {
                         <div className="text-[11px] text-[#71717A] truncate">
                           {authUser.email}
                         </div>
-                        {profile && (
-                          <div className="mt-1.5 text-[11px] font-mono text-[#2563EB] tabular-nums">
-                            {profile.creditsBalance} credits available
+                        <div className="mt-2 pt-2 border-t border-[#F4F4F5] space-y-1 text-[11px] font-mono tabular-nums">
+                          <div className="flex items-center justify-between text-[#18181B]">
+                            <span>Plan: {entitlements.planName}</span>
+                            <span className="text-[#52525B]">
+                              {entitlements.hostedLinksUsed}/{entitlements.hostedLinksLimit} links
+                            </span>
                           </div>
-                        )}
+                          {profile && (
+                            <div className="text-[#2563EB]">
+                              {profile.creditsBalance} credits available
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <button
@@ -629,6 +808,10 @@ export default function App() {
             onAddCustomTarget={handleAddCustomTarget}
             onDeleteCustomTarget={handleDeleteCustomTarget}
             onNavigateGenerator={() => setActiveTab('generator')}
+            authUser={authUser}
+            entitlements={entitlements}
+            onUsageUpdated={handleUsageUpdated}
+            onNavigatePricing={() => setActiveTab('pricing')}
           />
         )}
 
@@ -639,6 +822,15 @@ export default function App() {
             onSelectSource={setActiveSourceId}
             onUploadFiles={handleUploadFiles}
             onSendToResizer={handleSendGeneratedToResizer}
+            onAddSourceToStudio={handleAddSourceToStudio}
+            initialTool={studioTool}
+            onToolChange={(next) => {
+              setStudioTool(next);
+              const url = new URL(window.location.href);
+              url.searchParams.set('tab', 'studio');
+              url.searchParams.set('tool', next);
+              window.history.replaceState({}, '', url.toString());
+            }}
           />
         )}
 
@@ -648,8 +840,11 @@ export default function App() {
 
         {activeTab === 'pricing' && (
           <PricingView
+            authUser={authUser}
             userUid={authUser?.uid}
             userEmail={authUser?.email || undefined}
+            entitlements={entitlements}
+            onRefreshEntitlements={() => void refreshEntitlements(authUser)}
             onNavigate={setActiveTab}
             onOpenAuth={openAuthModal}
             onSignOut={handleSignOut}

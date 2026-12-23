@@ -18,6 +18,22 @@ import {
   resolveOrderSpec,
   verifyNowPaymentsSignature,
 } from "./src/lib/nowpayments.ts";
+import { verifyFirebaseIdToken } from "./src/lib/firebaseTokenVerify.ts";
+import {
+  computePaystackAmountSubunitsLive,
+  initializePaystackTransaction,
+  isPaystackConfigured,
+  isValidCustomerEmail,
+  isValidPaystackReference,
+  recordPaystackChargeSuccess,
+  resolvePaystackCurrencyConfig,
+  verifyPaystackTransaction,
+  verifyPaystackWebhookSignature,
+} from "./src/lib/paystack.ts";
+import {
+  consumeHostedLinkQuota,
+  getAccountEntitlements,
+} from "./src/lib/entitlements.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,7 +90,17 @@ function getGeminiClient(): GoogleGenAI | null {
 async function startServer() {
   const app = express();
   app.set("trust proxy", true);
-  app.use(express.json({ limit: "16mb" }));
+  app.use(
+    express.json({
+      limit: "16mb",
+      verify: (req, _res, buf) => {
+        const incoming = req as express.Request & { rawBody?: Buffer };
+        if (incoming.originalUrl?.startsWith("/api/payments/paystack/webhook")) {
+          incoming.rawBody = Buffer.from(buf);
+        }
+      },
+    })
+  );
 
   app.post("/api/generate-image", async (req, res) => {
     try {
@@ -289,8 +315,58 @@ async function startServer() {
     }
   });
 
+  app.get("/api/account/entitlements", async (req, res) => {
+    const authHeader = req.get("authorization");
+    let uid: string | null = null;
+    if (authHeader) {
+      const verified = await verifyFirebaseIdToken(authHeader);
+      if (!verified) {
+        res.status(401).json({ error: "Invalid or expired authentication token." });
+        return;
+      }
+      uid = verified.uid;
+    }
+
+    const status = await getAccountEntitlements({
+      uid,
+      ipAddress: req.ip,
+    });
+    res.json(status);
+  });
+
   app.post("/api/share-asset", async (req, res) => {
     try {
+      const authHeader = req.get("authorization");
+      let verifiedUid: string | null = null;
+      if (authHeader) {
+        const verified = await verifyFirebaseIdToken(authHeader);
+        if (!verified) {
+          res.status(401).json({ error: "Please sign in again to create hosted links." });
+          return;
+        }
+        verifiedUid = verified.uid;
+      }
+
+      const preCheck = await getAccountEntitlements({
+        uid: verifiedUid,
+        ipAddress: req.ip,
+      });
+      if (preCheck.hostedLinksUsed >= preCheck.hostedLinksLimit) {
+        res.status(429).json({
+          code: "QUOTA_EXCEEDED",
+          error: `Monthly hosted link limit reached (${preCheck.hostedLinksUsed} / ${preCheck.hostedLinksLimit} on ${preCheck.planName}). Upgrade your plan for more hosted links.`,
+          usage: {
+            planId: preCheck.planId,
+            planName: preCheck.planName,
+            hostedLinksUsed: preCheck.hostedLinksUsed,
+            hostedLinksLimit: preCheck.hostedLinksLimit,
+            hostedLinksRemaining: 0,
+            monthKey: preCheck.monthKey,
+          },
+        });
+        return;
+      }
+
       const { base64Data, mimeType, filename } = req.body ?? {};
       if (typeof mimeType !== "string" || !ALLOWED_SHARE_MIMES[mimeType]) {
         res.status(400).json({ error: "Unsupported image format. Use WebP, JPEG, or PNG." });
@@ -333,12 +409,24 @@ async function startServer() {
       });
 
       if (supabaseStored) {
+        const consumed = await consumeHostedLinkQuota({
+          uid: verifiedUid,
+          ipAddress: req.ip,
+        });
         const downloadUrl = `${baseUrl}/i/${id}.${ext}?download=1`;
         res.json({
           id,
           imageUrl: supabaseStored.publicUrl,
           downloadUrl,
           filename: finalFilename,
+          usage: {
+            planId: consumed.status.planId,
+            planName: consumed.status.planName,
+            hostedLinksUsed: consumed.status.hostedLinksUsed,
+            hostedLinksLimit: consumed.status.hostedLinksLimit,
+            hostedLinksRemaining: consumed.status.hostedLinksRemaining,
+            monthKey: consumed.status.monthKey,
+          },
         });
         return;
       }
@@ -371,6 +459,11 @@ async function startServer() {
         createdAt: Date.now(),
       });
 
+      const consumed = await consumeHostedLinkQuota({
+        uid: verifiedUid,
+        ipAddress: req.ip,
+      });
+
       const imageUrl = `${baseUrl}/i/${id}.${ext}`;
       const downloadUrl = `${imageUrl}?download=1`;
 
@@ -379,6 +472,14 @@ async function startServer() {
         imageUrl,
         downloadUrl,
         filename: finalFilename,
+        usage: {
+          planId: consumed.status.planId,
+          planName: consumed.status.planName,
+          hostedLinksUsed: consumed.status.hostedLinksUsed,
+          hostedLinksLimit: consumed.status.hostedLinksLimit,
+          hostedLinksRemaining: consumed.status.hostedLinksRemaining,
+          monthKey: consumed.status.monthKey,
+        },
       });
     } catch {
       res.status(500).json({ error: "Failed to publish shareable image link." });
@@ -442,6 +543,17 @@ async function startServer() {
 
   app.post("/api/payments/nowpayments/create-invoice", async (req, res) => {
     try {
+      const authHeader = req.get("authorization");
+      let verifiedUid: string | undefined;
+      if (authHeader) {
+        const verified = await verifyFirebaseIdToken(authHeader);
+        if (!verified) {
+          res.status(401).json({ error: "Please sign in again before starting checkout." });
+          return;
+        }
+        verifiedUid = verified.uid;
+      }
+
       const { itemType, itemId, billingCycle, userUid } = req.body ?? {};
       const orderSpec = resolveOrderSpec(itemType, itemId, billingCycle);
       if (!orderSpec) {
@@ -472,7 +584,7 @@ async function startServer() {
 
       const invoice = await createNowPaymentsInvoice({
         orderSpec,
-        userUid: typeof userUid === "string" ? userUid : undefined,
+        userUid: verifiedUid || (typeof userUid === "string" ? userUid : undefined),
         baseUrl,
       });
 
@@ -522,6 +634,170 @@ async function startServer() {
       paymentStatus,
       invoiceId,
     });
+
+    res.status(200).json({ received: true });
+  });
+
+  app.get("/api/payments/config", async (_req, res) => {
+    const paystackCfg = await resolvePaystackCurrencyConfig();
+    res.json({
+      paystack: {
+        configured: isPaystackConfigured(),
+        currency: paystackCfg.currency,
+        usdToNgnRate: paystackCfg.usdToNgnRate,
+        fxSource: paystackCfg.fxSource,
+        fxUpdatedAt: paystackCfg.fxUpdatedAt,
+      },
+      nowpayments: {
+        configured: isNowPaymentsConfigured(),
+      },
+    });
+  });
+
+  app.post("/api/payments/paystack/initialize", async (req, res) => {
+    try {
+      const authHeader = req.get("authorization");
+      let verifiedUid: string | undefined;
+      let verifiedEmail: string | undefined;
+      if (authHeader) {
+        const verified = await verifyFirebaseIdToken(authHeader);
+        if (!verified) {
+          res.status(401).json({ error: "Please sign in again before starting checkout." });
+          return;
+        }
+        verifiedUid = verified.uid;
+        verifiedEmail = verified.email;
+      }
+
+      const { itemType, itemId, billingCycle, email } = req.body ?? {};
+      const orderSpec = resolveOrderSpec(itemType, itemId, billingCycle);
+      if (!orderSpec) {
+        res.status(400).json({ error: "Invalid plan or credit pack selected." });
+        return;
+      }
+
+      const customerEmail = isValidCustomerEmail(verifiedEmail)
+        ? verifiedEmail
+        : isValidCustomerEmail(email)
+        ? email
+        : "";
+      if (!customerEmail) {
+        res.status(400).json({ error: "A valid email address is required for Paystack checkout." });
+        return;
+      }
+
+      if (!isPaystackConfigured()) {
+        const estimate = await computePaystackAmountSubunitsLive(orderSpec.amountUsd);
+        res.status(503).json({
+          code: "GATEWAY_PENDING",
+          error:
+            "Paystack checkout is not active yet. Add PAYSTACK_SECRET_KEY in Settings > Secrets to enable live card and bank transfer payments.",
+          orderSummary: {
+            description: orderSpec.description,
+            amountUsd: orderSpec.amountUsd,
+            amount: estimate.majorAmount,
+            currency: estimate.currency,
+            fxRate: estimate.rate,
+            fxSource: estimate.fxSource,
+            billingCycle: orderSpec.billingCycle,
+          },
+        });
+        return;
+      }
+
+      const baseUrl =
+        process.env.PUBLIC_APP_URL?.trim()
+          ? process.env.PUBLIC_APP_URL.trim().replace(/\/$/, "")
+          : process.env.APP_URL && process.env.APP_URL !== "MY_APP_URL"
+          ? process.env.APP_URL.replace(/\/$/, "")
+          : `${req.protocol}://${req.get("host")}`;
+
+      const tx = await initializePaystackTransaction({
+        orderSpec,
+        email: customerEmail,
+        userUid: verifiedUid,
+        baseUrl,
+      });
+
+      res.json(tx);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "GATEWAY_PENDING") {
+        res.status(503).json({
+          code: "GATEWAY_PENDING",
+          error: "Paystack checkout activates once PAYSTACK_SECRET_KEY is configured in Settings > Secrets.",
+        });
+        return;
+      }
+      res.status(500).json({ error: "Could not initialize Paystack checkout." });
+    }
+  });
+
+  app.get("/api/payments/paystack/verify", async (req, res) => {
+    const reference =
+      typeof req.query.reference === "string" ? req.query.reference.trim() : "";
+    if (!isValidPaystackReference(reference)) {
+      res.status(400).json({ error: "Invalid payment reference." });
+      return;
+    }
+
+    try {
+      const verification = await verifyPaystackTransaction(reference);
+      const order = await getPaymentOrderStatus(reference);
+      res.json({
+        ...verification,
+        order,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "GATEWAY_PENDING") {
+        res.status(503).json({
+          code: "GATEWAY_PENDING",
+          error: "Paystack secret key is not configured yet.",
+        });
+        return;
+      }
+      res.status(502).json({ error: "Could not verify Paystack transaction right now." });
+    }
+  });
+
+  app.get("/api/payments/paystack/webhook", (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      service: "paystack-webhook",
+    });
+  });
+
+  app.post("/api/payments/paystack/webhook", async (req, res) => {
+    const incoming = req as express.Request & { rawBody?: Buffer };
+    const signature = req.get("x-paystack-signature");
+
+    if (!verifyPaystackWebhookSignature(incoming.rawBody, signature)) {
+      res.status(401).json({ error: "Invalid webhook signature." });
+      return;
+    }
+
+    const event = typeof req.body?.event === "string" ? req.body.event : "";
+    const data = req.body?.data;
+
+    if (event === "charge.success" && data && typeof data === "object") {
+      const reference = typeof data.reference === "string" ? data.reference : "";
+      const amountSubunits = Number(data.amount ?? 0);
+      const currency = typeof data.currency === "string" ? data.currency : "";
+      const txId = data.id;
+
+      if (!isValidPaystackReference(reference)) {
+        res.status(400).json({ error: "Invalid order reference." });
+        return;
+      }
+
+      await recordPaystackChargeSuccess({
+        reference,
+        amountSubunits,
+        currency,
+        transactionId: txId,
+      });
+    }
 
     res.status(200).json({ received: true });
   });
