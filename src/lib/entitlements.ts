@@ -1,10 +1,10 @@
 import crypto from "crypto";
 import { getSupabaseServerClient } from "./supabaseServer.ts";
 import {
-  AccountEntitlementStatus,
+  type AccountEntitlementStatus,
   normalizePlanId,
   PLAN_ENTITLEMENTS,
-  PlanId,
+  type PlanId,
 } from "../types/pricing.ts";
 
 // Fail-closed in-memory fallback counter used if Supabase table grants aren't active yet

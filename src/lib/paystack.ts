@@ -1,12 +1,12 @@
 import crypto from "crypto";
 import { getSupabaseServerClient } from "./supabaseServer.ts";
 import {
-  AuthoritativeOrderSpec,
+  type AuthoritativeOrderSpec,
   recordPaymentStatusUpdate,
   resolveOrderSpec,
 } from "./nowpayments.ts";
 
-import { FxRateSource, getUsdToNgnQuote } from "./fxRate.ts";
+import { type FxRateSource, getUsdToNgnQuote } from "./fxRate.ts";
 
 const PAYSTACK_API_ORIGIN = "https://api.paystack.co";
 const DEFAULT_USD_TO_NGN_RATE = 1600;
