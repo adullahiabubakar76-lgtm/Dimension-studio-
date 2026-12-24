@@ -794,8 +794,24 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1">
-        {activeTab === 'resizer' && (
-          <ResizerWorkspace
+       {activeTab === 'resizer' && (
+  <>
+    <section className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 pb-4">
+      <div className="max-w-4xl">
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+          Resize, Compress & Prepare Images Online with Ease
+        </h1>
+
+        <p className="mt-4 text-base sm:text-lg text-gray-600 dark:text-gray-300 leading-relaxed">
+          Dimension Studio is your all-in-one online image and document
+          preparation studio. Resize photos for social media, compress images
+          to exact file sizes, create passport and visa photos, prepare
+          signatures, convert images to PDF and protect private information
+          — all in one place.
+        </p>
+      </div>
+    </section>
+
             sources={sources}
             activeSourceId={activeSourceId}
             onSelectSource={setActiveSourceId}
@@ -812,8 +828,10 @@ export default function App() {
             entitlements={entitlements}
             onUsageUpdated={handleUsageUpdated}
             onNavigatePricing={() => setActiveTab('pricing')}
-          />
-        )}
+               />
+           </>
+          )}
+    
 
         {activeTab === 'studio' && (
           <StudioLabView
