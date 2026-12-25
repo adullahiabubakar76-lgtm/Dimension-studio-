@@ -877,6 +877,51 @@ async function startServer() {
   });
 
   const isProd = process.env.NODE_ENV === "production";
+  const publicDir = path.resolve(__dirname, "public");
+  const distDir = path.resolve(__dirname, "dist");
+
+  const resolvePublicSeoFile = (filename: string): string | null => {
+    const candidates = isProd
+      ? [path.join(distDir, filename), path.join(publicDir, filename)]
+      : [path.join(publicDir, filename)];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        return filePath;
+      }
+    }
+    return null;
+  };
+
+  app.get("/robots.txt", (_req, res) => {
+    const filePath = resolvePublicSeoFile("robots.txt");
+    if (!filePath) {
+      res.status(404).type("text/plain; charset=utf-8").send("robots.txt not found");
+      return;
+    }
+    res
+      .status(200)
+      .set({
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=0, must-revalidate",
+      })
+      .sendFile(filePath);
+  });
+
+  app.get("/sitemap.xml", (_req, res) => {
+    const filePath = resolvePublicSeoFile("sitemap.xml");
+    if (!filePath) {
+      res.status(404).type("text/plain; charset=utf-8").send("sitemap.xml not found");
+      return;
+    }
+    res
+      .status(200)
+      .set({
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": "public, max-age=0, must-revalidate",
+      })
+      .sendFile(filePath);
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({

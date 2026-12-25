@@ -1,6 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /i/
 
 Sitemap: https://dimensionstudio.name.ng/sitemap.xml
