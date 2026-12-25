@@ -46,10 +46,28 @@ import { ReferEarnView } from './components/ReferEarnView';
 import { PricingView } from './components/PricingView';
 import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { FirestoreErrorBoundary } from './components/FirestoreErrorBoundary';
+import { SeoLandingPage } from './components/SeoLandingPage';
+import { SeoToolsDirectory } from './components/SeoToolsDirectory';
+import {
+  getSeoPageByPath,
+  HOMEPAGE_SEO,
+  SEO_PAGE_MAP,
+  SEO_PAGES,
+  type SeoTargetTab,
+  type SeoTargetTool,
+} from './data/seoPages';
+import {
+  applySeoForHomepage,
+  applySeoForLandingPage,
+} from './utils/seoHead';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('resizer');
   const [studioTool, setStudioTool] = useState<StudioToolMode>('kit');
+  const [activeSeoSlug, setActiveSeoSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return getSeoPageByPath(window.location.pathname)?.slug ?? null;
+  });
   const [sources, setSources] = useState<SourceImageItem[]>([]);
   const [activeSourceId, setActiveSourceId] = useState<string>('');
   const [targets, setTargets] = useState<DimensionTarget[]>(DEFAULT_DIMENSION_TARGETS);
@@ -167,6 +185,78 @@ export default function App() {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFromLocation = () => {
+      const page = getSeoPageByPath(window.location.pathname);
+      if (page) {
+        setActiveSeoSlug(page.slug);
+        applySeoForLandingPage(page);
+      } else {
+        setActiveSeoSlug(null);
+        applySeoForHomepage();
+      }
+    };
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
+  useEffect(() => {
+    const page = activeSeoSlug ? SEO_PAGE_MAP[activeSeoSlug] : null;
+    if (page) {
+      applySeoForLandingPage(page);
+    } else if (activeTab === 'resizer') {
+      applySeoForHomepage();
+    }
+  }, [activeSeoSlug, activeTab]);
+
+  const handleSelectTab = useCallback((next: WorkspaceTab) => {
+    setActiveSeoSlug(null);
+    setActiveTab(next);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      const nextUrl = next === 'resizer' ? '/' : `/?tab=${next}`;
+      window.history.pushState({}, '', nextUrl);
+    }
+    if (next === 'resizer') {
+      applySeoForHomepage();
+    }
+  }, []);
+
+  const handleNavigatePath = useCallback((path: string) => {
+    const clean = path.replace(/\/+$/, '') || '/';
+    const page = getSeoPageByPath(clean);
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', clean);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (page) {
+      setActiveSeoSlug(page.slug);
+      applySeoForLandingPage(page);
+    } else {
+      setActiveSeoSlug(null);
+      setActiveTab('resizer');
+      applySeoForHomepage();
+    }
+  }, []);
+
+  const handleLaunchToolFromSeo = useCallback(
+    (tab: SeoTargetTab, tool?: SeoTargetTool) => {
+      setActiveSeoSlug(null);
+      if (tool) {
+        setStudioTool(tool);
+      }
+      setActiveTab(tab);
+      if (typeof window !== 'undefined') {
+        const nextUrl =
+          tab === 'studio' && tool ? `/?tab=studio&tool=${tool}` : '/';
+        window.history.pushState({}, '', nextUrl);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      applySeoForHomepage();
+    },
+    []
+  );
 
   const loadUserProfile = useCallback(
     async (user: User, displayNameOverride?: string) => {
@@ -560,7 +650,7 @@ export default function App() {
             {/* Zone 1: Single text element wordmark */}
             <button
               type="button"
-              onClick={() => setActiveTab('resizer')}
+              onClick={() => handleSelectTab('resizer')}
               className="font-display text-base sm:text-lg font-bold tracking-tight text-[#18181B] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Dimension Studio
@@ -570,9 +660,9 @@ export default function App() {
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
               <button
                 type="button"
-                onClick={() => setActiveTab('resizer')}
+                onClick={() => handleSelectTab('resizer')}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                  activeTab === 'resizer'
+                  !activeSeoSlug && activeTab === 'resizer'
                     ? 'text-[#18181B] border-[#2563EB]'
                     : 'text-[#71717A] border-transparent hover:text-[#18181B]'
                 }`}
@@ -581,9 +671,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('studio')}
+                onClick={() => handleSelectTab('studio')}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                  activeTab === 'studio'
+                  !activeSeoSlug && activeTab === 'studio'
                     ? 'text-[#18181B] border-[#2563EB]'
                     : 'text-[#71717A] border-transparent hover:text-[#18181B]'
                 }`}
@@ -592,9 +682,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('pricing')}
+                onClick={() => handleSelectTab('pricing')}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                  activeTab === 'pricing'
+                  !activeSeoSlug && activeTab === 'pricing'
                     ? 'text-[#18181B] border-[#2563EB]'
                     : 'text-[#71717A] border-transparent hover:text-[#18181B]'
                 }`}
@@ -603,9 +693,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('refer')}
+                onClick={() => handleSelectTab('refer')}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                  activeTab === 'refer'
+                  !activeSeoSlug && activeTab === 'refer'
                     ? 'text-[#18181B] border-[#2563EB]'
                     : 'text-[#71717A] border-transparent hover:text-[#18181B]'
                 }`}
@@ -614,9 +704,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('about')}
+                onClick={() => handleSelectTab('about')}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                  activeTab === 'about'
+                  !activeSeoSlug && activeTab === 'about'
                     ? 'text-[#18181B] border-[#2563EB]'
                     : 'text-[#71717A] border-transparent hover:text-[#18181B]'
                 }`}
@@ -675,7 +765,7 @@ export default function App() {
                         role="menuitem"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          setActiveTab('refer');
+                          handleSelectTab('refer');
                         }}
                         className="w-full px-4 py-2.5 text-left text-xs text-[#3F3F46] hover:bg-[#FAFAFA] hover:text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
                       >
@@ -687,7 +777,7 @@ export default function App() {
                         role="menuitem"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          setActiveTab('pricing');
+                          handleSelectTab('pricing');
                         }}
                         className="w-full px-4 py-2.5 text-left text-xs text-[#3F3F46] hover:bg-[#FAFAFA] hover:text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
                       >
@@ -793,181 +883,209 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-     
-<main className="flex-1">
-  {activeTab === 'resizer' && (
-    <>
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 pb-4">
-        <div className="max-w-4xl">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-            Resize, Compress & Prepare Images Online with Ease
-          </h1>
-
-          <p className="mt-4 text-base sm:text-lg text-gray-600 dark:text-gray-300 leading-relaxed">
-            Dimension Studio is your all-in-one online image and document
-            preparation studio. Resize photos for social media, compress images
-            to exact file sizes, create passport and visa photos, prepare
-            signatures, convert images to PDF and protect private information
-            — all in one place.
-          </p>
-        </div>
-      </section>
-
-      <ResizerWorkspace
-        sources={sources}
-        activeSourceId={activeSourceId}
-        onSelectSource={setActiveSourceId}
-        onUploadFiles={handleUploadFiles}
-        onUpdateFocalPoint={handleUpdateFocalPoint}
-        onRemoveSource={handleRemoveSource}
-        targets={targets}
-        onToggleTarget={handleToggleTarget}
-        onToggleCategory={handleToggleCategory}
-        onAddCustomTarget={handleAddCustomTarget}
-        onDeleteCustomTarget={handleDeleteCustomTarget}
-        onNavigateGenerator={() => setActiveTab('generator')}
-        authUser={authUser}
-        entitlements={entitlements}
-        onUsageUpdated={handleUsageUpdated}
-        onNavigatePricing={() => setActiveTab('pricing')}
-      />
-    </>
-  )}
-
-  {activeTab === 'studio' && (
-    <StudioLabView
-      sources={sources}
-      activeSourceId={activeSourceId}
-      onSelectSource={setActiveSourceId}
-      onUploadFiles={handleUploadFiles}
-      onSendToResizer={handleSendGeneratedToResizer}
-      onAddSourceToStudio={handleAddSourceToStudio}
-      initialTool={studioTool}
-      onToolChange={(next) => {
-        setStudioTool(next);
-        const url = new URL(window.location.href);
-        url.searchParams.set('tab', 'studio');
-        url.searchParams.set('tool', next);
-        window.history.replaceState({}, '', url.toString());
-      }}
-    />
-  )}
-</main>
-
-        {activeTab === 'generator' && (
-          <GeminiGeneratorView onSendToResizer={handleSendGeneratedToResizer} />
-        )}
-
-        {activeTab === 'pricing' && (
-          <PricingView
-            authUser={authUser}
-            userUid={authUser?.uid}
-            userEmail={authUser?.email || undefined}
-            entitlements={entitlements}
-            onRefreshEntitlements={() => void refreshEntitlements(authUser)}
-            onNavigate={setActiveTab}
-            onOpenAuth={openAuthModal}
-            onSignOut={handleSignOut}
+      <main className="flex-1">
+        {activeSeoSlug && SEO_PAGE_MAP[activeSeoSlug] ? (
+          <SeoLandingPage
+            page={SEO_PAGE_MAP[activeSeoSlug]}
+            onLaunchTool={handleLaunchToolFromSeo}
+            onNavigatePath={handleNavigatePath}
           />
-        )}
+        ) : (
+          <>
+            {activeTab === 'resizer' && (
+              <>
+                <section className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-5 pb-2 space-y-2">
+                  <h1 className="text-xl sm:text-2xl lg:text-[26px] font-bold tracking-tight text-[#18181B]">
+                    {HOMEPAGE_SEO.h1}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#52525B] max-w-4xl leading-relaxed">
+                    {HOMEPAGE_SEO.intro}
+                  </p>
+                </section>
+                <ResizerWorkspace
+                  sources={sources}
+                  activeSourceId={activeSourceId}
+                  onSelectSource={setActiveSourceId}
+                  onUploadFiles={handleUploadFiles}
+                  onUpdateFocalPoint={handleUpdateFocalPoint}
+                  onRemoveSource={handleRemoveSource}
+                  targets={targets}
+                  onToggleTarget={handleToggleTarget}
+                  onToggleCategory={handleToggleCategory}
+                  onAddCustomTarget={handleAddCustomTarget}
+                  onDeleteCustomTarget={handleDeleteCustomTarget}
+                  onNavigateGenerator={() => handleSelectTab('generator')}
+                  authUser={authUser}
+                  entitlements={entitlements}
+                  onUsageUpdated={handleUsageUpdated}
+                  onNavigatePricing={() => handleSelectTab('pricing')}
+                />
+                <SeoToolsDirectory onNavigatePath={handleNavigatePath} />
+              </>
+            )}
 
-        {activeTab === 'refer' && (
-          <FirestoreErrorBoundary>
-            <ReferEarnView
-              authReady={authReady}
-              authUser={authUser}
-              profile={profile}
-              profileLoading={profileLoading}
-              profileError={profileError}
-              pendingCode={pendingCode}
-              verifyBusy={verifyBusy}
-              verifyNotice={verifyNotice}
-              onOpenAuth={openAuthModal}
-              onSignOut={handleSignOut}
-              onResendVerification={handleResendVerification}
-              onCheckVerified={handleCheckVerified}
-              onRetryProfile={handleRetryProfile}
-              onProfileUpdated={setProfile}
-            />
-          </FirestoreErrorBoundary>
-        )}
+            {activeTab === 'studio' && (
+              <StudioLabView
+                sources={sources}
+                activeSourceId={activeSourceId}
+                onSelectSource={setActiveSourceId}
+                onUploadFiles={handleUploadFiles}
+                onSendToResizer={handleSendGeneratedToResizer}
+                onAddSourceToStudio={handleAddSourceToStudio}
+                initialTool={studioTool}
+                onToolChange={(next) => {
+                  setStudioTool(next);
+                  const url = new URL(window.location.href);
+                  url.searchParams.set('tab', 'studio');
+                  url.searchParams.set('tool', next);
+                  window.history.replaceState({}, '', url.toString());
+                }}
+              />
+            )}
 
-        {activeTab === 'game' && (
-          <FrameMasterGame onExitGame={() => setActiveTab('resizer')} />
-        )}
+            {activeTab === 'generator' && (
+              <GeminiGeneratorView onSendToResizer={handleSendGeneratedToResizer} />
+            )}
 
-        {activeTab === 'about' && (
-          <AboutView onNavigate={setActiveTab} />
+            {activeTab === 'pricing' && (
+              <PricingView
+                authUser={authUser}
+                userUid={authUser?.uid}
+                userEmail={authUser?.email || undefined}
+                entitlements={entitlements}
+                onRefreshEntitlements={() => void refreshEntitlements(authUser)}
+                onNavigate={handleSelectTab}
+                onOpenAuth={openAuthModal}
+                onSignOut={handleSignOut}
+              />
+            )}
+
+            {activeTab === 'refer' && (
+              <FirestoreErrorBoundary>
+                <ReferEarnView
+                  authReady={authReady}
+                  authUser={authUser}
+                  profile={profile}
+                  profileLoading={profileLoading}
+                  profileError={profileError}
+                  pendingCode={pendingCode}
+                  verifyBusy={verifyBusy}
+                  verifyNotice={verifyNotice}
+                  onOpenAuth={openAuthModal}
+                  onSignOut={handleSignOut}
+                  onResendVerification={handleResendVerification}
+                  onCheckVerified={handleCheckVerified}
+                  onRetryProfile={handleRetryProfile}
+                  onProfileUpdated={setProfile}
+                />
+              </FirestoreErrorBoundary>
+            )}
+
+            {activeTab === 'game' && (
+              <FrameMasterGame onExitGame={() => handleSelectTab('resizer')} />
+            )}
+
+            {activeTab === 'about' && (
+              <AboutView onNavigate={handleSelectTab} />
+            )}
+          </>
         )}
       </main>
 
-      {activeTab !== 'game' && (
+      {(activeSeoSlug || activeTab !== 'game') && (
         <footer className="bg-white border-t border-[#E4E4E7] mt-8 pb-20 md:pb-6">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#71717A]">
-            <div className="max-w-xl">
-              <span className="font-semibold text-[#18181B]">Dimension Studio</span>
-              <span aria-hidden="true" className="mx-2">·</span>
-              <span>
-                Automatic multi-dimension image resizing, 300 DPI passport &amp; print sheets, HTML link export, and studio referral rewards.
-              </span>
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-5 text-xs text-[#71717A]">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="max-w-xl">
+                <span className="font-semibold text-[#18181B]">Dimension Studio</span>
+                <span aria-hidden="true" className="mx-2">·</span>
+                <span>
+                  Automatic multi-dimension image resizing, 300 DPI passport &amp; print sheets, HTML link export, and studio referral rewards.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 sm:gap-5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('resizer')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Auto Resizer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('studio')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Studio Lab
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('pricing')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Pricing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('generator')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  AI Generator (Soon)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('refer')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Refer &amp; Earn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('game')}
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Frame Master
+                </button>
+                <a
+                  href="/api/extension/download"
+                  download="dimension-studio-extension.zip"
+                  className="hover:text-[#18181B] transition-colors whitespace-nowrap"
+                >
+                  Browser Extension
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('about')}
+                  className="font-medium text-[#2563EB] hover:text-[#1D4ED8] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  What We Offer
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-4 sm:gap-5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab('resizer')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Auto Resizer
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('studio')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Studio Lab
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('pricing')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Pricing
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('generator')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                AI Generator (Soon)
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('refer')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Refer &amp; Earn
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('game')}
-                className="hover:text-[#18181B] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Frame Master
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('about')}
-                className="font-medium text-[#2563EB] hover:text-[#1D4ED8] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                What We Offer
-              </button>
+
+            <div className="pt-4 border-t border-[#F4F4F5] flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
+              <span className="font-semibold text-[#52525B]">Tool Guides:</span>
+              {SEO_PAGES.map((seoPage) => (
+                <a
+                  key={seoPage.slug}
+                  href={seoPage.path}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    handleNavigatePath(seoPage.path);
+                  }}
+                  className="hover:text-[#2563EB] transition-colors whitespace-nowrap"
+                >
+                  {seoPage.shortName}
+                </a>
+              ))}
             </div>
           </div>
         </footer>
       )}
 
       {/* Mobile Bottom Thumb-Zone Tab Bar (<= 15% viewport height) */}
-      {activeTab !== 'game' && (
+      {(activeSeoSlug || activeTab !== 'game') && (
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-[#E4E4E7] grid grid-cols-5 items-center"
@@ -979,12 +1097,12 @@ export default function App() {
             { id: 'refer' as WorkspaceTab, label: 'Earn', Icon: Gift },
             { id: 'about' as WorkspaceTab, label: 'About', Icon: Info },
           ].map(({ id, label, Icon }) => {
-            const isActive = activeTab === id;
+            const isActive = !activeSeoSlug && activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => handleSelectTab(id)}
                 className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                   isActive ? 'text-[#2563EB]' : 'text-[#71717A]'
                 }`}

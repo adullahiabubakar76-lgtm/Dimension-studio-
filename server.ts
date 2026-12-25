@@ -6,6 +6,13 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import JSZip from "jszip";
+import { getSeoPageByPath } from "./src/data/seoPages.ts";
+import {
+  renderHomepageHtml,
+  renderLandingPageHtml,
+  renderNotFoundSpaHtml,
+} from "./src/lib/seoHtml.ts";
 import {
   fetchSharedAssetFromSupabase,
   uploadSharedAssetToSupabase,
@@ -802,6 +809,57 @@ async function startServer() {
     res.status(200).json({ received: true });
   });
 
+  const EXTENSION_FILES = [
+    "manifest.json",
+    "background.js",
+    "popup.html",
+    "popup.css",
+    "popup.js",
+    "README.md",
+    "icons/icon16.png",
+    "icons/icon48.png",
+    "icons/icon128.png",
+  ];
+
+  app.get("/api/extension/download", async (_req, res) => {
+    try {
+      const extRoot = path.resolve(__dirname, "browser-extension");
+      const zip = new JSZip();
+      let addedCount = 0;
+
+      for (const relPath of EXTENSION_FILES) {
+        const resolved = path.resolve(extRoot, relPath);
+        if (!resolved.startsWith(extRoot + path.sep) || !fs.existsSync(resolved)) {
+          continue;
+        }
+        zip.file(relPath, fs.readFileSync(resolved));
+        addedCount += 1;
+      }
+
+      if (addedCount === 0 || !zip.file("manifest.json")) {
+        res.status(404).json({ error: "Extension package files are not available." });
+        return;
+      }
+
+      const zipBuffer = await zip.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 },
+      });
+
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="dimension-studio-extension.zip"'
+      );
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.send(zipBuffer);
+    } catch {
+      res.status(500).json({ error: "Could not package browser extension ZIP." });
+    }
+  });
+
   app.get("/api/payments/order-status", async (req, res) => {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : "";
     if (!/^[a-zA-Z0-9_-]{6,128}$/.test(orderId)) {
@@ -825,17 +883,89 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: "spa",
     });
+
+    app.get("/", async (req, res, next) => {
+      try {
+        const rawTemplate = fs.readFileSync(path.resolve(__dirname, "index.html"), "utf8");
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        res.status(200).set({ "Content-Type": "text/html" }).end(renderHomepageHtml(transformed));
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.use(async (req, res, next) => {
+      if (req.method !== "GET" || req.path.startsWith("/api/") || req.path.startsWith("/i/")) {
+        next();
+        return;
+      }
+      const seoPage = getSeoPageByPath(req.path);
+      if (!seoPage) {
+        next();
+        return;
+      }
+      try {
+        const rawTemplate = fs.readFileSync(path.resolve(__dirname, "index.html"), "utf8");
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        res
+          .status(200)
+          .set({ "Content-Type": "text/html" })
+          .end(renderLandingPageHtml(transformed, seoPage));
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, "dist");
-    app.use(express.static(distPath));
-    app.get("*all", (_req, res) => {
-      const indexFile = path.join(distPath, "index.html");
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send("Build artifacts not found.");
+    const indexFile = path.join(distPath, "index.html");
+    const distTemplate = fs.existsSync(indexFile)
+      ? fs.readFileSync(indexFile, "utf8")
+      : "";
+
+    app.use(express.static(distPath, { index: false }));
+
+    app.use((req, res, next) => {
+      if (req.method !== "GET") {
+        next();
+        return;
       }
+
+      if (req.path.startsWith("/api/")) {
+        res.status(404).json({ error: "API endpoint not found." });
+        return;
+      }
+
+      if (!distTemplate) {
+        res.status(404).send("Build artifacts not found.");
+        return;
+      }
+
+      const cleanPath = req.path.replace(/\/+$/, "") || "/";
+      if (cleanPath === "/") {
+        res.status(200).set({ "Content-Type": "text/html; charset=utf-8" }).send(renderHomepageHtml(distTemplate));
+        return;
+      }
+
+      const seoPage = getSeoPageByPath(cleanPath);
+      if (seoPage) {
+        if (req.path !== seoPage.path) {
+          res.redirect(301, seoPage.path);
+          return;
+        }
+        res
+          .status(200)
+          .set({ "Content-Type": "text/html; charset=utf-8" })
+          .send(renderLandingPageHtml(distTemplate, seoPage));
+        return;
+      }
+
+      // Unknown non-API path: return HTTP 404 with noindex SPA shell so typos are not soft-404s
+      res
+        .status(404)
+        .set({ "Content-Type": "text/html; charset=utf-8" })
+        .send(renderNotFoundSpaHtml(distTemplate));
     });
   }
 

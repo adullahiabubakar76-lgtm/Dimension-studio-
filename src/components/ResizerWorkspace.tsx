@@ -956,9 +956,9 @@ export const ResizerWorkspace: React.FC<ResizerWorkspaceProps> = ({
           <div className="bg-white border border-[#E4E4E7] rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold text-[#18181B] truncate">
+                <h2 className="text-lg font-semibold text-[#18181B] truncate">
                   {activeSource ? activeSource.name : 'No Source Selected'}
-                </h1>
+                </h2>
                 {activeSource && (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#71717A] mt-1 font-mono tabular-nums">
                     <span>
